@@ -5,6 +5,7 @@ import { setHeaderStatus, checkForUpdate } from './app.js';
 import * as prof from './profiles.js';
 import { THEMES, applyTheme, currentTheme } from './theme.js';
 import * as fonts from './fonts.js';
+import { uiAlert, uiConfirm, uiPrompt, undoToast, toast } from './ui.js';
 
 const { invoke } = window.__TAURI__.core;
 
@@ -102,6 +103,7 @@ export async function initSettings(){
         <button class="btn-sm btn-ghost" id="settTwLogout">Log out</button>
       </div>
       <div class="hint mt">Chat is read automatically for <code>!</code> commands. Redeems (EventSub) start automatically on connect.</div>
+      <div class="warn mt" id="settEsWarn" style="display:none"></div>
     </div>
   </div>
   <div class="card">
@@ -189,7 +191,7 @@ export async function initSettings(){
   </div>
   <div class="card">
     <h2>Tool Availability</h2>
-    <div class="hint" style="margin-bottom:12px">Turn a tool off when you're not using it and it will stop responding to chat commands and redeems. When off, viewers who try get the message you set below. Changes save straight away. Note: channel point redeems still spend the viewer's points, so turn the reward off in Twitch if you want to stop those.</div>
+    <div class="hint" style="margin-bottom:12px">Turn a tool off when you're not using it and it will stop responding to chat commands and redeems. When off, viewers who try get a message, which you can edit in the box that appears. Changes save straight away. Note: channel point redeems still spend the viewer's points, so turn the reward off in Twitch if you want to stop those.</div>
     <div id="settToolList"></div>
     <span class="ok" id="settToolsOk" style="display:none">Saved!</span>
   </div>
@@ -199,6 +201,13 @@ export async function initSettings(){
     <textarea id="settIgnoreList" style="height:90px">${esc(ignoreList().join('\n'))}</textarea>
     <button class="btn-sm mt" id="settIgnoreSave">Save Ignore List</button>
     <span class="ok" id="settIgnoreOk" style="display:none;margin-left:8px">Saved!</span>
+  </div>
+  <div class="card">
+    <h2>Blocked Words</h2>
+    <div class="hint" style="margin-bottom:8px">One word or phrase per line. Checked against text that comes from viewers or YouTube before SPARK says it in chat or puts it on an overlay: redeem text, Auto Timer names, song titles and artists. Matches are replaced with &#9608;&#9608;&#9608;. End a word with * to also catch longer words that start with it (hate* catches haters). Twitch's AutoMod does not check what you or your mods say, so this covers what SPARK says for you.</div>
+    <textarea id="settBlockedWords" style="height:90px">${esc((store.settings.blockedWords||[]).join('\n'))}</textarea>
+    <button class="btn-sm mt" id="settBlockedSave">Save Blocked Words</button>
+    <span class="ok" id="settBlockedOk" style="display:none;margin-left:8px">Saved!</span>
   </div>
   <div class="card">
     <h2>Custom Fonts</h2>
@@ -248,8 +257,8 @@ export async function initSettings(){
   }
   {
     const rt = $('settResetTabs');
-    if(rt) rt.addEventListener('click', ()=>{
-      if(confirm('Put the sidebar back to its original order?\n\nSPARK will reload.')) resetTabOrder();
+    if(rt) rt.addEventListener('click', async ()=>{
+      if(await uiConfirm('Put the sidebar back to its original order?\n\nSPARK will reload.', { okText:'Reset order' })) resetTabOrder();
     });
   }
   renderThemes();
@@ -341,6 +350,27 @@ function wireSettingsEvents(){
     saveIgnoreList();
     const ok=$('settIgnoreOk'); if(ok){ ok.style.display='inline'; setTimeout(()=>ok.style.display='none',1500); }
   });
+  // EventSub subscriptions that Twitch refused. Redeems failing is shown in the
+  // status line; this lists everything else, so a missing follow or bits alert
+  // has a visible reason.
+  const showEsWarn = (list) => {
+    const box = $('settEsWarn'); if(!box) return;
+    if(!list || !list.length){ box.style.display='none'; box.textContent=''; return; }
+    box.style.display='block';
+    box.innerHTML = '<b>Some Twitch events are not coming through:</b><br>'
+      + list.map(w => '&bull; ' + esc(w)).join('<br>')
+      + '<br>Logging out and connecting again usually fixes missing permissions.';
+  };
+  invoke('twitch_eventsub_warnings').then(showEsWarn).catch(()=>{});
+  window.addEventListener('spark-eventsub-warnings', e => showEsWarn(e.detail && e.detail.warnings));
+
+  // Blocked words (see maskBlocked in utils.js)
+  $('settBlockedSave').addEventListener('click',()=>{
+    const lines = $('settBlockedWords').value.split('\n').map(s=>s.trim()).filter(Boolean);
+    store.settings.blockedWords = [...new Set(lines.map(x=>x.toLowerCase()))];
+    invoke('save_app_settings', { data: store.settings }).catch(()=>{});
+    const ok=$('settBlockedOk'); if(ok){ ok.style.display='inline'; setTimeout(()=>ok.style.display='none',1500); }
+  });
   // Keep the textarea current when another tab adds a name (chat quick-ignore)
   window.addEventListener('spark-ignorelist',()=>{
     const ta=$('settIgnoreList');
@@ -370,7 +400,7 @@ function wireSettingsEvents(){
       if(!path) return;
       const txt = await window.__TAURI__.fs.readTextFile(path);
       const data = JSON.parse(txt);
-      if(!confirm('This will overwrite all current data including check-in counts, wheel lists, goals, and settings. Twitch connection is preserved.\n\nContinue?')) return;
+      if(!(await uiConfirm('This will overwrite all current data including check-in counts, wheel lists, goals, and settings. Twitch connection is preserved.\n\nContinue?', { okText:'Restore', danger:true }))) return;
       await invoke('restore_data',{ data });
       // Reload the window to re-init every tab against the restored data —
       // same path profile switching already uses, no manual restart needed.
@@ -446,7 +476,7 @@ function renderProfiles(){
   el.querySelectorAll('button[data-pfload]').forEach(b=>b.addEventListener('click',async()=>{
     const p=prof.profiles().find(x=>x.id===b.dataset.pfload);
     if(!p) return;
-    if(!confirm(`Switch to "${p.name}"?\n\nSPARK will restart to load it. The setup you are on now is saved first.`)) return;
+    if(!(await uiConfirm(`Switch to "${p.name}"?\n\nSPARK will restart to load it. The setup you are on now is saved first.`, { okText:'Switch' }))) return;
     // Buttons off while the swap runs: a second click mid-switch would snapshot
     // half-applied data into a profile.
     el.querySelectorAll('button').forEach(x=>x.disabled=true);
@@ -464,7 +494,7 @@ function renderProfiles(){
 
   el.querySelectorAll('button[data-pfren]').forEach(b=>b.addEventListener('click',async()=>{
     const p=prof.profiles().find(x=>x.id===b.dataset.pfren); if(!p) return;
-    const name=prompt('Rename profile:', p.name);
+    const name=await uiPrompt('Rename profile:', p.name);
     if(name===null) return;
     const trimmed=name.trim(); if(!trimmed) return;
     await prof.renameProfile(p.id, trimmed);
@@ -479,7 +509,7 @@ function renderProfiles(){
 
   el.querySelectorAll('button[data-pfdel]').forEach(b=>b.addEventListener('click',async()=>{
     const p=prof.profiles().find(x=>x.id===b.dataset.pfdel); if(!p) return;
-    if(!confirm(`Delete "${p.name}"?\n\nEverything saved in that profile goes with it. This cannot be undone.`)) return;
+    if(!(await uiConfirm(`Delete "${p.name}"?\n\nEverything saved in that profile goes with it. This cannot be undone.`, { okText:'Delete', danger:true }))) return;
     const r=await prof.deleteProfile(p.id);
     renderProfiles();
     profileMsg(r.ok?`Deleted "${p.name}".`:r.reason, !r.ok);
@@ -592,7 +622,7 @@ function renderToolToggles(){
     return '<div style="padding:10px 0;border-bottom:1px solid var(--row-line)" data-tool-row="'+t.id+'">'
       + '<label class="checkrow" style="margin:0;font-weight:600"><input type="checkbox" class="tool-en" data-id="'+t.id+'" '+(on?'checked':'')+'> '+esc(t.label)
       + '<span class="tool-off-pill" style="'+(on?'display:none':'')+'">OFF</span></label>'
-      + '<input type="text" class="tool-msg" data-id="'+t.id+'" value="'+esc(msg)+'" placeholder="Message shown in chat when off" style="width:100%;font-size:.82rem;margin-top:6px">'
+      + '<input type="text" class="tool-msg" data-id="'+t.id+'" value="'+esc(msg)+'" placeholder="Message shown in chat when off" style="width:100%;font-size:.82rem;margin-top:6px;'+(on?'display:none':'')+'">'
       + '</div>';
   }).join('');
 }
@@ -606,6 +636,9 @@ function syncToolRowPill(id){
   const cb=row.querySelector('input.tool-en');
   const pill=row.querySelector('.tool-off-pill');
   if(pill) pill.style.display = (cb && cb.checked) ? 'none' : '';
+  // The "when off" message only matters while the tool is off.
+  const box=row.querySelector('input.tool-msg');
+  if(box) box.style.display = (cb && cb.checked) ? 'none' : '';
 }
 
 // ── Custom fonts ──────────────────────────────────────────────────────────────
@@ -697,7 +730,7 @@ export function beginReauth(){
 
 async function startAuth(){
   const clientId=$('settTwClientId').value.trim();
-  if(!clientId){ alert('Paste your Client ID first.'); return; }
+  if(!clientId){ uiAlert('Paste your Client ID first.'); return; }
   setTwStatus('wait','Requesting device code…');
   try{
     const dev=await invoke('twitch_start_device_auth',{clientId});
@@ -716,7 +749,7 @@ async function startAuth(){
 
 async function startBotAuth(){
   const clientId=($('settTwClientId').value||'').trim() || (store.twitch_tokens||{}).client_id || store.twitch.clientId;
-  if(!clientId){ alert('Connect your own Twitch account first — the bot uses the same Client ID.'); return; }
+  if(!clientId){ uiAlert('Connect your own Twitch account first — the bot uses the same Client ID.'); return; }
   const warn=$('settBotWarn');
   try{
     const dev=await invoke('twitch_start_bot_auth',{clientId});

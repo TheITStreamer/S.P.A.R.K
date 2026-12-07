@@ -13,6 +13,13 @@ try{
   var t = localStorage.getItem('spark_theme');
   if(t && t !== 'purple') document.documentElement.setAttribute('data-theme', t);
 }catch(e){}
+/* Anything the security policy blocks is collected from the very first
+   moment, before app.js has loaded, and reported by app.js once it runs. */
+window.__spkCsp = [];
+document.addEventListener('securitypolicyviolation', function(e){
+  var v = { uri: e.blockedURI || '', directive: e.violatedDirective || e.effectiveDirective || '' };
+  if (window.__spkCspReport) window.__spkCspReport(v); else window.__spkCsp.push(v);
+});
 </script>
 <style>
 /* ── Themes ─────────────────────────────────────────────────────────────────
@@ -638,6 +645,110 @@ button.del{background:var(--warn-bg)}
   background-position:0 0,0 10px,10px -10px,-10px 0px;
 }
 
+
+/* ── In-app dialogs, toasts, undo bars (ui.js) ─────────────────────────────── */
+#spkUiLayer{position:fixed;right:18px;bottom:18px;z-index:9000;display:flex;flex-direction:column;gap:8px;align-items:flex-end;pointer-events:none}
+.spk-dlg-scrim{position:fixed;inset:0;background:var(--scrim);display:flex;align-items:center;justify-content:center;pointer-events:auto}
+.spk-dlg{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 20px;width:440px;max-width:calc(100vw - 40px);box-shadow:0 18px 50px rgba(0,0,0,.45)}
+.spk-dlg-title{font-weight:700;margin-bottom:8px}
+.spk-dlg-msg{font-size:.88rem;line-height:1.45;color:var(--ink)}
+.spk-dlg-input{width:100%;margin-top:12px}
+.spk-dlg-btns{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+.spk-dlg-danger{background:var(--accent);color:#fff;border:0}
+.spk-toast{position:relative;max-width:420px;display:flex;align-items:center;gap:10px;pointer-events:auto;
+  background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-left:4px solid var(--blue);
+  border-radius:10px;padding:10px 12px;font-size:.82rem;box-shadow:0 10px 30px rgba(0,0,0,.4);transition:opacity .25s,transform .25s}
+.spk-toast.out{opacity:0;transform:translateY(8px)}
+.spk-toast-ok{border-left-color:var(--green)}
+.spk-toast-warn{border-left-color:var(--orange)}
+.spk-toast-err{border-left-color:var(--accent)}
+.spk-toast-undo{border-left-color:var(--gold)}
+.spk-toast-msg{flex:1;min-width:0;line-height:1.4}
+.spk-toast-x{background:transparent;border:0;color:var(--muted);cursor:pointer;font-size:.9rem;padding:0 2px}
+
+/* ── Header status strip, Setup and Simulate (health.js) ───────────────────── */
+#healthStrip{display:flex;align-items:center;gap:6px;margin-left:auto;flex-wrap:wrap}
+.hs-pill{display:flex;align-items:center;gap:6px;font-size:.74rem;color:var(--muted);padding:3px 9px;border:1px solid var(--line);border-radius:999px;cursor:pointer;background:transparent;font-family:inherit}
+.hs-pill:hover{color:var(--ink);border-color:var(--muted)}
+.hs-btn{font-size:.74rem;padding:4px 10px;border-radius:6px;cursor:pointer;background:var(--btn);color:var(--on-btn);border:1px solid var(--btn-line);font-family:inherit}
+.hs-btn:hover{filter:brightness(1.1)}
+#simMenu{position:fixed;z-index:8000;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;width:300px;box-shadow:0 14px 40px rgba(0,0,0,.45);display:none}
+#simMenu.open{display:block}
+#simMenu .sim-row{display:flex;gap:6px;margin-top:6px;align-items:center}
+#simMenu .sim-row input,#simMenu .sim-row select{flex:1;min-width:0}
+#simMenu .sim-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}
+#setupModal{position:fixed;inset:0;background:var(--scrim);z-index:8500;display:none;align-items:center;justify-content:center}
+#setupModal.open{display:flex}
+#setupModal .setup-box{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px;width:560px;max-width:calc(100vw - 40px)}
+.setup-step{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--row-line)}
+.setup-step:last-child{border-bottom:0}
+.setup-tick{width:22px;height:22px;border-radius:50%;border:2px solid var(--line);flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:.8rem;font-weight:800}
+.setup-step.done .setup-tick{background:var(--green);border-color:var(--green);color:#0b2a1c}
+.setup-step .setup-body{flex:1;min-width:0}
+.setup-step .setup-title{font-weight:700;font-size:.9rem}
+.setup-step .setup-hint{font-size:.78rem;color:var(--muted);margin-top:2px}
+.setup-opt{font-size:.62rem;font-weight:800;letter-spacing:.08em;color:var(--muted);border:1px solid var(--line);border-radius:8px;padding:1px 6px;margin-left:6px;vertical-align:middle}
+
+/* ── Quotes tab ────────────────────────────────────────────────────────────── */
+.qt-wrap{display:flex;gap:16px;flex:1;min-height:0}
+.qt-side{width:320px;flex-shrink:0;overflow-y:auto}
+.qt-main{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0}
+.qt-list{flex:1;overflow-y:auto;min-height:0}
+.qt-table{width:100%;border-collapse:collapse;font-size:.84rem}
+.qt-table th{text-align:left;font-size:.7rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding:6px 6px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg)}
+.qt-table td{padding:4px 6px;border-bottom:1px solid var(--row-line);vertical-align:middle}
+.qt-table td input{width:100%;font-size:.84rem;padding:5px 7px}
+.qt-num{font-weight:700;color:var(--gold-ink)}
+.qt-by{color:var(--muted);font-size:.78rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:120px}
+
+/* ── Stream recap (recap.js) ───────────────────────────────────────────────── */
+.rc-scrim{position:fixed;inset:0;background:var(--scrim);z-index:8600;display:flex;align-items:center;justify-content:center}
+.rc-box{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px 22px;width:620px;max-width:calc(100vw - 40px);max-height:calc(100vh - 60px);display:flex;flex-direction:column}
+.rc-head{display:flex;align-items:flex-start;gap:12px;margin-bottom:12px}
+.rc-head > div{flex:1}
+.rc-title{font-size:1.05rem;font-weight:700}
+.rc-sub{font-size:.8rem;color:var(--muted);margin-top:2px}
+.rc-x{background:transparent;border:0;color:var(--muted);font-size:1rem;cursor:pointer}
+.rc-stats{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-bottom:12px}
+.rc-stats div{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px;text-align:center}
+.rc-stats b{display:block;font-size:1.25rem;color:var(--gold-ink)}
+.rc-stats span{font-size:.7rem;color:var(--muted)}
+.rc-body{overflow-y:auto;min-height:0}
+.rc-sec{padding:8px 0;border-bottom:1px solid var(--row-line)}
+.rc-sec:last-child{border-bottom:0}
+.rc-sec-title{font-size:.72rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-bottom:4px}
+.rc-sec-body{font-size:.86rem;line-height:1.5}
+.rc-none{color:var(--muted)}
+.rc-songs{margin:0;padding-left:20px}
+.rc-hrow{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--row-line);font-size:.84rem}
+
+/* ── Slide-out notepad (notes.js) ──────────────────────────────────────────── */
+/* The handle gets its own strip down the right edge so it never sits on top of
+   a tab's own controls. */
+#content{margin-right:30px}
+#notesHandle{position:fixed;right:0;top:50%;transform:translateY(-50%);z-index:7000;display:flex;flex-direction:column;align-items:center;gap:4px;
+  padding:10px 6px;border:1px solid var(--line);border-right:0;border-radius:10px 0 0 10px;background:var(--panel2);color:var(--ink);cursor:pointer;
+  transition:right .2s ease;box-shadow:-4px 4px 14px rgba(0,0,0,.25)}
+#notesHandle:hover{background:var(--btn)}
+#notesHandle svg{width:18px;height:18px}
+#notesHandle .chev{font-size:.8rem;line-height:1;transition:transform .2s ease}
+body.notes-open #notesHandle{right:380px}
+body.notes-open #notesHandle .chev{transform:rotate(180deg)}
+#notesPanel{position:fixed;top:0;right:0;bottom:0;width:380px;z-index:7000;background:var(--panel);border-left:1px solid var(--line);
+  box-shadow:-10px 0 30px rgba(0,0,0,.35);display:flex;flex-direction:column;padding:14px;transform:translateX(100%);transition:transform .2s ease}
+body.notes-open #notesPanel{transform:translateX(0)}
+#notesPanel .notes-head{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+#notesPanel .notes-head b{flex:1;font-size:.95rem}
+#notesText{flex:1;resize:none;width:100%;font-size:.9rem;line-height:1.5;padding:10px;font-family:inherit}
+#notesPanel .notes-foot{display:flex;justify-content:space-between;font-size:.72rem;color:var(--muted);margin-top:6px}
+
+/* ── Startup notice banner ─────────────────────────────────────────────────── */
+#noticeBanner{display:none;align-items:center;gap:10px;flex-shrink:0;padding:8px 16px;font-size:.8rem;
+  background:var(--warn-bg);color:var(--warn-ink);border-bottom:1px solid var(--line)}
+#noticeBanner.on{display:flex}
+#noticeBanner .msg{flex:1;min-width:0}
+#noticeBannerX{flex-shrink:0;background:transparent;border:none;color:var(--warn-ink);font-size:1rem;line-height:1;padding:0 2px;cursor:pointer;opacity:.75}
+
 ::-webkit-scrollbar{width:8px}
 ::-webkit-scrollbar-thumb{background:var(--line);border-radius:4px}
 </style>
@@ -646,8 +757,29 @@ button.del{background:var(--warn-bg)}
 
 <div id="header">
   <div id="logo">S.P.A.R.K. <span>Streaming Panel for Alerts, Redeems and Key tools</span></div>
-  <div id="twStatusBar"><span class="dot" id="twDotHeader"></span><span id="twStatusHeader">Not connected</span></div>
+  <div id="healthStrip">
+    <button type="button" class="hs-pill" id="hsTwitch" title="Twitch account (redeems, follows, subs). Click for Settings."><span class="dot" id="twDotHeader"></span><span id="twStatusHeader">Twitch</span></button>
+    <button type="button" class="hs-pill" id="hsChat" title="Chat reader (commands, chat overlay). Click for Settings."><span class="dot" id="hsChatDot"></span><span id="hsChatText">Chat</span></button>
+    <button type="button" class="hs-pill" id="hsBot" title="Bot account. Click for Settings."><span class="dot" id="hsBotDot"></span><span id="hsBotText">Bot</span></button>
+    <button type="button" class="hs-pill" id="hsPear" title="Pear Desktop (song requests). Click for Song Request."><span class="dot" id="hsPearDot"></span><span id="hsPearText">Pear</span></button>
+    <button type="button" class="hs-pill" id="hsOverlays" title="SPARK overlays open in OBS right now."><span class="dot" id="hsOverlayDot"></span><span id="hsOverlayText">Overlays: 0</span></button>
+    <button type="button" class="hs-btn" id="hsSimulate" title="Send a fake follow, sub, raid, redeem or chat line to test overlays and commands">Simulate</button>
+    <button type="button" class="hs-btn" id="hsSetup" title="Setup checklist">Setup</button>
+  </div>
 </div>
+
+<div id="simMenu"></div>
+
+<button type="button" id="notesHandle" title="Show notes">
+  <span class="chev">&#10094;</span>
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="14" y2="17"/></svg>
+</button>
+<div id="notesPanel">
+  <div class="notes-head"><b>Notes</b><button type="button" class="btn-sm btn-ghost" id="notesClose" title="Hide notes (Esc)">&#10095;</button></div>
+  <textarea id="notesText" placeholder="Anything you want to keep handy while streaming. Saves as you type."></textarea>
+  <div class="notes-foot"><span id="notesCount"></span><span id="notesStatus">Saved</span></div>
+</div>
+<div id="setupModal"><div class="setup-box"></div></div>
 
 <div id="shell">
 <nav id="tabs" aria-label="Sections">
@@ -686,6 +818,10 @@ button.del{background:var(--warn-bg)}
   <div class="tab" data-tab="commands">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><polyline points="6 10 9 13 6 16"/><line x1="12" y1="16" x2="18" y2="16"/></svg>
     <span class="tab-label">Commands</span>
+  </div>
+  <div class="tab" data-tab="quotes">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21c3 0 7-1 7-8V5c0-1.25-.76-2-2-2H4c-1.25 0-2 .75-2 1.97V11c0 1.25.75 2 2 2 1 0 1 0 1 1v1c0 1-1 2-2 2s-1 .01-1 1.03V20c0 1 0 1 1 1z"/><path d="M15 21c3 0 7-1 7-8V5c0-1.25-.76-2-2-2h-4c-1.25 0-2 .75-2 1.97V11c0 1.25.75 2 2 2h.75c0 2.25.25 4-2.75 4v3c0 1 0 1 1 1z"/></svg>
+    <span class="tab-label">Quotes</span>
   </div>
   <div class="tab" data-tab="credits">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="7" y1="9" x2="17" y2="9"/><line x1="7" y1="13" x2="14" y2="13"/><line x1="7" y1="17" x2="11" y2="17"/></svg>
@@ -726,6 +862,12 @@ button.del{background:var(--warn-bg)}
   <button id="twConnectBannerX" type="button" title="Dismiss for now">&#x2715;</button>
 </div>
 
+<div id="noticeBanner">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+  <span class="msg"></span>
+  <button id="noticeBannerX" type="button" title="Dismiss">&#x2715;</button>
+</div>
+
 <div id="overlayPortBanner">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
   <span class="msg"></span>
@@ -738,7 +880,7 @@ button.del{background:var(--warn-bg)}
   <div class="tab-pane active" id="pane-wheel">
     <div class="split">
       <div class="left-wrap narrow">
-        <div class="help-bar"><button class="help-btn" onclick="window.showHelp('wheel')">Help</button></div>
+        <div class="help-bar"><button class="help-btn" data-help="wheel">Help</button></div>
         <div class="left-col" id="wheelLeft"></div>
       </div>
       <div class="right-col">
@@ -761,7 +903,7 @@ button.del{background:var(--warn-bg)}
   <div class="tab-pane" id="pane-giveaway">
     <div class="split">
       <div class="left-wrap">
-        <div class="help-bar"><button class="help-btn" onclick="window.showHelp('giveaway')">Help</button></div>
+        <div class="help-bar"><button class="help-btn" data-help="giveaway">Help</button></div>
         <div class="left-col" id="giveawayLeft"></div>
       </div>
       <div class="right-col">
@@ -784,7 +926,7 @@ button.del{background:var(--warn-bg)}
   <div class="tab-pane" id="pane-timers">
     <div class="split">
       <div class="left-wrap">
-        <div class="help-bar"><button class="help-btn" onclick="window.showHelp('timers')">Help</button></div>
+        <div class="help-bar"><button class="help-btn" data-help="timers">Help</button></div>
         <div class="left-col" id="timersLeft"></div>
       </div>
       <div class="right-col">
@@ -802,7 +944,7 @@ button.del{background:var(--warn-bg)}
   <div class="tab-pane" id="pane-tasks">
     <div class="split">
       <div class="left-wrap">
-        <div class="help-bar"><button class="help-btn" onclick="window.showHelp('tasks')">Help</button></div>
+        <div class="help-bar"><button class="help-btn" data-help="tasks">Help</button></div>
         <div class="left-col" id="tasksLeft"></div>
       </div>
       <div class="right-col">
@@ -831,7 +973,7 @@ button.del{background:var(--warn-bg)}
   <div class="tab-pane" id="pane-goals">
     <div class="split">
       <div class="left-wrap">
-        <div class="help-bar"><button class="help-btn" onclick="window.showHelp('goals')">Help</button></div>
+        <div class="help-bar"><button class="help-btn" data-help="goals">Help</button></div>
         <div class="left-col" id="goalsLeft"></div>
       </div>
       <div class="right-col">
@@ -849,7 +991,7 @@ button.del{background:var(--warn-bg)}
   <div class="tab-pane" id="pane-broadcast">
     <div class="split">
       <div class="left-wrap">
-        <div class="help-bar"><button class="help-btn" onclick="window.showHelp('broadcast')">Help</button></div>
+        <div class="help-bar"><button class="help-btn" data-help="broadcast">Help</button></div>
         <div class="left-col" id="bcLeft"></div>
       </div>
       <div class="bc-right">
@@ -863,7 +1005,7 @@ button.del{background:var(--warn-bg)}
   <!-- SETTINGS -->
   <div class="tab-pane" id="pane-settings">
     <div class="full-col">
-      <div class="help-bar"><button class="help-btn" onclick="window.showHelp('settings')">Help</button></div>
+      <div class="help-bar"><button class="help-btn" data-help="settings">Help</button></div>
       <div id="settContent"></div>
     </div>
   </div>
@@ -872,7 +1014,7 @@ button.del{background:var(--warn-bg)}
   <div class="tab-pane" id="pane-checkins">
     <div class="split">
       <div class="left-wrap">
-        <div class="help-bar"><button class="help-btn" onclick="window.showHelp('checkins')">Help</button></div>
+        <div class="help-bar"><button class="help-btn" data-help="checkins">Help</button></div>
         <div class="left-col" id="checkinsLeft"></div>
       </div>
       <div class="right-col">
@@ -892,7 +1034,7 @@ button.del{background:var(--warn-bg)}
   <div class="tab-pane" id="pane-chat">
     <div class="split">
       <div class="left-wrap">
-        <div class="help-bar"><button class="help-btn" onclick="window.showHelp('chat')">Help</button></div>
+        <div class="help-bar"><button class="help-btn" data-help="chat">Help</button></div>
         <div class="left-col" id="chatLeft"></div>
       </div>
       <div class="right-col">
@@ -916,7 +1058,7 @@ button.del{background:var(--warn-bg)}
   <div class="tab-pane" id="pane-counters">
     <div class="split">
       <div class="left-wrap">
-        <div class="help-bar"><button class="help-btn" onclick="window.showHelp('counters')">Help</button></div>
+        <div class="help-bar"><button class="help-btn" data-help="counters">Help</button></div>
         <div class="left-col" id="countersLeft"></div>
       </div>
       <div class="right-col">
@@ -936,15 +1078,22 @@ button.del{background:var(--warn-bg)}
   <!-- COMMANDS -->
   <div class="tab-pane" id="pane-commands">
     <div class="cmd-full">
-      <div class="help-bar"><button class="help-btn" onclick="window.showHelp('commands')">Help</button></div>
+      <div class="help-bar"><button class="help-btn" data-help="commands">Help</button></div>
       <div id="commandsMain" class="cmd-body"></div>
+    </div>
+  </div>
+
+  <div class="tab-pane" id="pane-quotes">
+    <div class="cmd-full">
+      <div class="help-bar"><button class="help-btn" data-help="quotes">Help</button></div>
+      <div id="quotesMain" class="cmd-body"></div>
     </div>
   </div>
 
   <div class="tab-pane" id="pane-credits">
     <div class="split">
       <div class="left-wrap">
-        <div class="help-bar"><button class="help-btn" onclick="window.showHelp('credits')">Help</button></div>
+        <div class="help-bar"><button class="help-btn" data-help="credits">Help</button></div>
         <div class="left-col" id="creditsLeft"></div>
       </div>
       <div class="right-col">
@@ -964,7 +1113,7 @@ button.del{background:var(--warn-bg)}
   <div class="tab-pane" id="pane-diy">
     <div class="split">
       <div class="left-wrap">
-        <div class="help-bar"><button class="help-btn" onclick="window.showHelp('diy')">Help</button></div>
+        <div class="help-bar"><button class="help-btn" data-help="diy">Help</button></div>
         <div class="left-col" id="diyLeft"></div>
       </div>
       <div class="right-col">
@@ -984,7 +1133,7 @@ button.del{background:var(--warn-bg)}
   <div class="tab-pane" id="pane-songrequest">
     <div class="split">
       <div class="left-wrap">
-        <div class="help-bar"><button class="help-btn" onclick="window.showHelp('songrequest')">Help</button></div>
+        <div class="help-bar"><button class="help-btn" data-help="songrequest">Help</button></div>
         <div class="left-col" id="songrequestLeft"></div>
       </div>
       <div class="right-col" id="songrequestRight">

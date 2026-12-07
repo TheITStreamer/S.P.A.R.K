@@ -18,6 +18,10 @@
 
 const handlers = {};
 let since = 0;
+// SPARK's launch id, from the first reply. A different one later means SPARK
+// restarted: its event numbers began again from zero, so this page reloads to
+// start fresh instead of waiting for numbers above the old count.
+let boot = null;
 let toolFilter = null; // set before calling startPolling()
 
 export function setTool(tool){ toolFilter = tool; }
@@ -36,6 +40,10 @@ async function poll(){
     const res = await fetch(url, { cache:'no-store' });
     if(!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
+    if(data.boot != null){
+      if(boot != null && data.boot !== boot){ location.reload(); return; }
+      boot = data.boot;
+    }
     if(data.snapshot && since === 0 && handlers['_snapshot']){
       handlers['_snapshot'](data.snapshot);
     }

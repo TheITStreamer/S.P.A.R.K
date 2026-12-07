@@ -1,5 +1,5 @@
 import { store, toolBlocked, toolEnabled } from './store.js';
-import { $, esc, fmtTime, renderOverlayBar } from './utils.js';
+import { $, esc, fmtTime, renderOverlayBar, maskBlocked } from './utils.js';
 import { playSound as playAudioFile } from './audio.js';
 import { fontOptionsHtml, isCustomFont } from './fonts.js';
 
@@ -343,7 +343,9 @@ function wireTimerEvents(){
     if(cfg){
       try{
         if(toolBlocked('timers', d.user_name)){ noteRedeem(d, cfg, 'tool-off'); return; }
-        const res=spawnAutoTimer(cfg, d.user_input||'', d.user_name||'');
+        // The viewer's text becomes the timer's name on stream and in chat, so
+        // it is checked against Settings > Blocked words first.
+        const res=spawnAutoTimer(cfg, maskBlocked(d.user_input||'').text, d.user_name||'');
         noteRedeem(d, cfg, res.ok ? 'created' : res.reason);
       }catch(err){
         console.error('auto timer spawn failed:', err);

@@ -2,6 +2,7 @@ import { store, toolBlocked, toolEnabled, liveSet } from './store.js';
 import { $, esc, flash, initDrag, renderOverlayBar } from './utils.js';
 import { drawWheel, winningIndex, angleForIndex, THEMES, defaultThemeNames } from './wheel.js';
 import { playSound as playAudioFile } from './audio.js';
+import { uiAlert, uiConfirm, uiPrompt, undoToast, toast } from './ui.js';
 
 const { invoke } = window.__TAURI__.core;
 
@@ -317,7 +318,7 @@ function wireWheelEvents(){
   // lists
   $('wSaveBtn').addEventListener('click',()=>{
     let name=$('wNewListName').value.trim()||activeListName;
-    if(!name){alert('Enter a list name.');return;}
+    if(!name){uiAlert('Enter a list name.');return;}
     const typed=$('wBulkInput').value.split('\n').map(s=>s.trim()).filter(Boolean);
     const si=typed.length?typed.map(n=>({name:n,weight:1})):state.items.map(x=>({...x}));
     const sf=typed.length?typed.map(n=>({name:n,weight:1})):(state.fullItems.length?state.fullItems:state.items).map(x=>({...x}));
@@ -326,20 +327,20 @@ function wireWheelEvents(){
     refreshListSelect();persist();flash($('wSaveBtn'),'Saved ✓');
   });
   $('wLoadBtn').addEventListener('click',()=>{ const n=$('wListSelect').value; if(n&&lists[n]) loadList(n); });
-  $('wRenameBtn').addEventListener('click',()=>{
-    if(!activeListName){alert('Load a list first.');return;}
-    const nn=prompt('Rename to:',activeListName); if(!nn?.trim()) return;
+  $('wRenameBtn').addEventListener('click',async()=>{
+    if(!activeListName){uiAlert('Load a list first.');return;}
+    const nn=await uiPrompt('Rename to:',activeListName); if(!nn?.trim()) return;
     lists[nn.trim()]=lists[activeListName]; if(nn.trim()!==activeListName) delete lists[activeListName];
     activeListName=nn.trim(); refreshListSelect(); persist();
   });
-  $('wDeleteBtn').addEventListener('click',()=>{
-    if(!activeListName||!confirm(`Delete "${activeListName}"?`)) return;
+  $('wDeleteBtn').addEventListener('click',async()=>{
+    if(!activeListName||!(await uiConfirm(`Delete "${activeListName}"?`, { okText:'Delete', danger:true }))) return;
     delete lists[activeListName]; activeListName=null; refreshListSelect(); persist();
   });
   // subjects
   $('wSetBtn').addEventListener('click',()=>{
     const lines=$('wBulkInput').value.split('\n').map(s=>s.trim()).filter(Boolean);
-    if(lines.length<2){alert('Enter at least 2 subjects.');return;}
+    if(lines.length<2){uiAlert('Enter at least 2 subjects.');return;}
     state.items=lines.map(n=>({name:n,weight:1}));
     state.fullItems=state.items.map(x=>({...x}));
     pendingRemoval=null;$('wheelWinner').innerHTML='';render();
@@ -353,7 +354,7 @@ function wireWheelEvents(){
   $('wQuickAdd').addEventListener('keydown',e=>{ if(e.key==='Enter') quickAdd(); });
   function quickAdd(){ const v=$('wQuickAdd').value.trim();if(!v)return;state.items.push({name:v,weight:1});syncFull();$('wQuickAdd').value='';render(); }
   $('wResetBtn').addEventListener('click',()=>{
-    if(!state.fullItems.length){alert('No full list saved yet.');return;}
+    if(!state.fullItems.length){uiAlert('No full list saved yet.');return;}
     state.items=state.fullItems.map(x=>({...x}));pendingRemoval=null;$('wheelWinner').innerHTML='';render();
   });
   $('wRemoveWinner').addEventListener('change',e=>{ state.removeWinner=e.target.checked;persist(); });
@@ -391,7 +392,7 @@ function wireWheelEvents(){
   ts.addEventListener('change',()=>{ state.themeName=ts.value;state.customColors=null;render(); });
   $('wCustomBtn').addEventListener('click',()=>{
     const raw=$('wCustomColors').value.split(',').map(s=>s.trim()).filter(s=>/^#?[0-9a-fA-F]{6}$/.test(s)).map(s=>s.startsWith('#')?s:'#'+s);
-    if(raw.length<2){alert('Enter at least 2 hex colours.');return;}
+    if(raw.length<2){uiAlert('Enter at least 2 hex colours.');return;}
     state.customColors=raw;render();
   });
   // sound

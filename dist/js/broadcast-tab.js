@@ -13,6 +13,7 @@
 
 import { store }                 from './store.js';
 import { $, esc, flash }         from './utils.js';
+import { uiAlert, uiConfirm, uiPrompt, undoToast, toast } from './ui.js';
 
 const { invoke } = window.__TAURI__.core;
 
@@ -642,7 +643,7 @@ async function onChatAction(act, id){
       await invoke('twitch_ban_user', { userId: m.userId, duration: 600, reason: null });
       markUserRemoved(m.userId);
     } else if(act === 'ban'){
-      if(!confirm(`Permanently ban ${m.display || m.login}?\n\nThis cannot be undone from here without unbanning them on Twitch.`)) return;
+      if(!(await uiConfirm(`Permanently ban ${m.display || m.login}?\n\nThis cannot be undone from here without unbanning them on Twitch.`, { okText:'Ban', danger:true }))) return;
       await invoke('twitch_ban_user', { userId: m.userId, duration: null, reason: null });
       markUserRemoved(m.userId);
     } else if(act === 'pin'){
@@ -698,7 +699,7 @@ function onChatMessage(d){
     userId:      d.user_id || '',
     login:       d.username || '',
     display:     d.display || d.username || '',
-    text:        d.message || '',
+    text:        d.action ? '* ' + (d.message || '') : (d.message || ''),
     color:       d.color || '',
     mod:         !!d.is_mod,
     sub:         !!d.is_sub,
@@ -961,7 +962,7 @@ async function toggleChatMode(mode, key){
 }
 
 async function clearChat(){
-  if(!confirm('Clear the entire chat for everyone watching?\n\nThis cannot be undone.')) return;
+  if(!(await uiConfirm('Clear the entire chat for everyone watching?\n\nThis cannot be undone.', { okText:'Clear chat', danger:true }))) return;
   try{
     // Empty message id = clear everything. Same endpoint as deleting one.
     await invoke('twitch_delete_message', { messageId: '' });
@@ -1139,8 +1140,8 @@ function renderActivePred(){
     b.addEventListener('click', ()=>endPred('RESOLVED', b.dataset.win));
   });
   const l = $('bcPredLock');   if(l) l.addEventListener('click', ()=>endPred('LOCKED'));
-  const c = $('bcPredCancel'); if(c) c.addEventListener('click', ()=>{
-    if(confirm('Cancel this prediction and refund everyone their channel points?')) endPred('CANCELED');
+  const c = $('bcPredCancel'); if(c) c.addEventListener('click', async ()=>{
+    if(await uiConfirm('Cancel this prediction and refund everyone their channel points?', { okText:'Cancel prediction', cancelText:'Keep it', danger:true })) endPred('CANCELED');
   });
 }
 
@@ -1229,9 +1230,9 @@ function wireActions(){
 
   const pane = $('bcActionsPane');
   if(pane) pane.querySelectorAll('[data-ad]').forEach(b=>{
-    b.addEventListener('click', ()=>{
+    b.addEventListener('click', async ()=>{
       const secs = Number(b.dataset.ad);
-      if(!confirm(`Run a ${b.textContent} ad break now?`)) return;
+      if(!(await uiConfirm(`Run a ${b.textContent} ad break now?`, { okText:'Run ads' }))) return;
       runAd(secs);
     });
   });
@@ -1241,7 +1242,7 @@ function wireActions(){
   if(raid) raid.addEventListener('click', async ()=>{
     try{
       const u = await lookupUser($('bcTargetName').value);
-      if(!confirm(`Raid ${u.name}?\n\nTwitch shows a 90-second countdown before your viewers are moved.`)) return;
+      if(!(await uiConfirm(`Raid ${u.name}?\n\nTwitch shows a 90-second countdown before your viewers are moved.`, { okText:'Raid' }))) return;
       await invoke('twitch_start_raid', { targetId: u.id });
       actOk(`Raiding ${u.name} — countdown started.`);
       const w = $('bcCancelWrap'); if(w) w.style.display = 'inline';
@@ -1348,7 +1349,7 @@ function openUserMenu(m){
           await invoke('twitch_set_vip', { userId: m.userId, add: !m.vip });
           actOk(`${name} is ${m.vip ? 'no longer a VIP' : 'now a VIP'}.`);
         } else if(act === 'whisper'){
-          const text = prompt(`Whisper to ${name}:`);
+          const text = await uiPrompt(`Whisper to ${name}:`, '', { okText:'Send' });
           if(!text) return;
           await invoke('twitch_send_whisper', { userId: m.userId, message: text });
           actOk(`Whispered ${name}.`);
@@ -1401,6 +1402,17 @@ export async function initBroadcast(){
   // Chat arrives as a global event forwarded by app.js, the same one the Chat
   // and Commands tabs listen to. No second IRC connection.
   window.addEventListener('spark-chat', e=>{ if(e.detail) onChatMessage(e.detail); });
+  // Deletes, timeouts and bans done anywhere (here, Twitch, another mod)
+  // strike the matching lines here too.
+  window.addEventListener('spark-chat-clear', e=>{
+    const d = e.detail || {};
+    if(d.kind === 'msg' && d.msg_id){
+      const m = msgs.find(x => x.msgId === d.msg_id);
+      if(m && !m.removed){ m.removed = true; markNodeRemoved(m.id); }
+    } else if(d.kind === 'user' && d.user_id){
+      markUserRemoved(d.user_id);
+    }
+  });
 
   // Fire-and-forget: a slow or unreachable Twitch must never hold up boot.
   loadChannel().catch(()=>{});

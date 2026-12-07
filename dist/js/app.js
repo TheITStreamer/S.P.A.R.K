@@ -11,12 +11,18 @@ import { initCredits }    from './credits-tab.js';
 import { initDiy }        from './diy-tab.js';
 import { initCommands }   from './commands-tab.js';
 import { initBroadcast }  from './broadcast-tab.js';
+import { initQuotes }     from './quotes-tab.js';
+import { initRecap }      from './recap.js';
+import { initNotes }      from './notes.js';
 import { initSettings }   from './settings-tab.js';
 import { initReauth }     from './reauth.js';
 import { initFonts }      from './fonts.js';
 import { store, loadFollowerMirror } from './store.js';
 import { applyTheme }     from './theme.js';
 import { initTabChrome, refreshDisabledBanner, applySavedTabLayout, selectTab } from './tab-chrome.js';
+import { uiAlert, toast } from './ui.js';
+import { slog } from './utils.js';
+import { initHealth } from './health.js';
 
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
@@ -31,9 +37,10 @@ initTabChrome();
 // ── Global Twitch status header ───────────────────────────────────────────────
 export function setHeaderStatus(state, msg){
   const dot  = document.getElementById('twDotHeader');
-  const text = document.getElementById('twStatusHeader');
+  const pill = document.getElementById('hsTwitch');
   dot.className  = 'dot' + (state ? ' '+state : '');
-  text.textContent = msg;
+  // The pill reads "Twitch" like its neighbours; the full status is its tooltip.
+  if(pill) pill.title = 'Twitch: ' + msg + '. Click for Settings.';
 }
 
 // ── First-run Twitch connect banner ───────────────────────────────────────────
@@ -50,7 +57,7 @@ function updateConnectBanner(){
   // A saved token means "don't flash the first-run banner while it's still
   // being validated" — store.twitch.connected only flips true once that
   // round trip to Twitch finishes, a moment after boot for a returning user.
-  const hasSavedToken = !!(store.twitch_tokens && store.twitch_tokens.access_token);
+  const hasSavedToken = !!(store.twitch_tokens && store.twitch_tokens.connected);
   const neverConnected = !hasSavedToken && !store.twitch.connected;
   banner.classList.toggle('on', neverConnected && !connectBannerDismissed);
 }
@@ -291,22 +298,44 @@ const HELP_CONTENT = {
   chat: {
     title: 'Chat',
     html: '<h3>Overview</h3>'
-      + '<p>Shows live Twitch chat in-app and drives a fully customisable chat overlay: colours, shapes, glow, fonts, and animation, all set independently for Everyone, Subs, VIPs, Mods, and the Broadcaster. Follow and sub alerts appear inline in the chat feed with their own distinct styling.</p>'
+      + '<p>Shows live Twitch chat in-app and drives a fully customisable chat overlay for OBS. The preview on the right loops a demo of every option, or switch it to <strong>Live chat</strong>.</p>'
       + '<h3>Style Presets</h3>'
-      + '<p>Pick a built-in look, from <strong>Serious</strong> and <strong>Bland</strong> through <strong>Neon Cyberpunk</strong>, <strong>Retro Arcade</strong>, <strong>Elegant Gold</strong>, <strong>Spooky</strong>, all the way to full <strong>Cutesy</strong>. Then tweak any field. Changing any setting automatically switches to <strong>Custom</strong>.</p>'
-      + '<h3>Ignore List</h3>'
-      + '<p>The bot/user ignore list lives in <strong>Settings</strong> and applies everywhere. From this tab, click <strong>Ignore</strong> next to any message in the Live Chat log to add that user instantly.</p>'
-      + '<h3>Role Styles</h3>'
+      + '<p>Pick a built-in look, then tweak anything: Serious, Bland, Neon Cyberpunk, Retro Arcade, Elegant Gold, Spooky, Cutesy, Comic Speech Bubbles, RPG Dialogue Box, Hacker Terminal, Synthwave (sideways), Cozy Café, Frosted Glass, Sticky Notes (tilted) and Sports Ticker (sideways). Changing a setting switches to <strong>Custom</strong>. Picking a preset never changes your Filters or your styles for single viewers.</p>'
+      + '<h3>Look</h3>'
       + '<ul>'
-      + '<li>Switch between Everyone / Follower / Subscriber / VIP / Moderator / Broadcaster to style each independently.</li>'
-      + '<li>Follower status is looked up automatically (and cached) the first time each viewer chats. No setup needed.</li>'
-      + '<li>Set bubble shape (rounded, pill, square, speech bubble, hexagon, or text-only), background, border, glow, font, weight, and a badge icon.</li>'
-      + '<li>Enable "Use viewer\'s Twitch name colour" to colour each username the way it appears in real Twitch chat instead of a fixed colour.</li>'
+      + '<li><strong>New messages come in</strong>: from the bottom, from the top, or sideways in one row (newest on the right or on the left).</li>'
+      + '<li><strong>Box width</strong>: each box fits its text, or fills the list width. <strong>Max box width</strong> caps it.</li>'
+      + '<li><strong>Shorten messages</strong> cuts long messages and adds "…".</li>'
+      + '<li><strong>Tilt</strong> leans each message a few degrees, alternating left and right if you like.</li>'
+      + '<li><strong>Replies</strong> show a "Replying to" bar with the name and the start of the message being answered. The @name Twitch adds to the reply itself is left off.</li>'
+      + '<li><strong>First-time chatters</strong>: the first message someone ever sends in your channel gets a coloured outline and a label.</li>'
       + '</ul>'
+      + '<h3>Motion</h3>'
+      + '<p>Entry animation, its direction and speed, and fading old messages.</p>'
+      + '<p><strong>Message effects</strong> play based on what a message says: ALL CAPS shakes, ?! jolts and flashes, !!! shakes harder the more there are, lol and KEKW wobble, gg and lets go sparkle, o7 salutes, F fades in grey, ! pops, ? tilts, "quotes" go italic, emoji-only messages show big, and very long messages arrive slower. Each has its own switch, plus All on and All off. When a message matches more than one, the one higher in the list wins.</p>'
+      + '<h3>Emotes &amp; Badges</h3>'
+      + '<ul>'
+      + '<li>7TV, BTTV and FFZ emotes load for your channel when Twitch connects. <strong>Reload emotes</strong> picks up ones you just added. If a service is down, the status line says which.</li>'
+      + '<li>A message that is just one emote shows big. Gigantified emotes (paid for with Bits) show bigger still. Both sizes are adjustable.</li>'
+      + '<li><strong>GIFs</strong> people post in Twitch chat show as the GIF itself, up to the height you set. Switched off, they show as Twitch\'s text description.</li>'
+      + '<li><strong>Badges</strong>: SPARK role icons, real Twitch badges, both, or none.</li>'
+      + '<li><strong>Pronouns</strong> come from pronouns.alejo.io, where viewers set their own.</li>'
+      + '</ul>'
+      + '<h3>Role &amp; Viewer Styles</h3>'
+      + '<ul>'
+      + '<li>Style Everyone, Followers, Subs, VIPs, Mods and the Broadcaster separately.</li>'
+      + '<li><strong>+ Style for one viewer</strong> gives one person their own style, whatever their role.</li>'
+      + '<li>The name and the message each have their own font, size, weight, italic and letter case. Type in a font box to search, or type the name of any font installed on this PC.</li>'
+      + '<li>Speech bubbles have 8 tail positions. Rounded, square and speech shapes take a corner roundness.</li>'
+      + '</ul>'
+      + '<h3>Filters</h3>'
+      + '<p>These only change what the overlay shows. Hide !commands, your bot account, or any names you list. The <strong>Trust buffer</strong> holds back people chatting in your channel for the very first time until the time you pick has passed. You, mods and VIPs are never held, and subs or followers can skip it. Held messages appear in the Live Chat list with a <strong>Let through</strong> button.</p>'
+      + '<h3>Ignore List</h3>'
+      + '<p>The ignore list lives in <strong>Settings</strong> and applies everywhere. Click <strong>Ignore</strong> next to any message in the Live Chat list to add that user.</p>'
       + '<h3>Follow &amp; Sub Alerts</h3>'
       + '<p>Separate styling and message template (use <code>{name}</code>) for new followers and new subscribers, including their own sound effect.</p>'
       + '<h3>OBS Overlay</h3>'
-      + '<p>Copy the <strong>Overlay URL</strong> and add it as a Browser Source in OBS. The live preview on the right shows a looping demo of every role and alert so you can see your styling without waiting for real chat activity.</p>'
+      + '<p>Copy the <strong>Overlay URL</strong> and add it as a Browser Source in OBS.</p>'
   },
   counters: {
     title: 'Counters',
@@ -357,6 +386,8 @@ const HELP_CONTENT = {
       + '<h3>Raids, Follows, Subs And Cheers</h3>'
       + '<p>A command does not have to be typed by anyone. Under <strong>Also run automatically when…</strong> you can set it to fire when somebody raids you, follows, subscribes, gifts subs or cheers.</p>'
       + '<p>The person who did it becomes <code>{user}</code>, and because <code>{targetavatar}</code>, <code>{targetusername}</code>, <code>{targetfollowage}</code> and <code>{targetaccountage}</code> follow them too, a raid can put the raider\'s face on your overlay with no extra work. <code>{raiders}</code> is how many people they brought; <code>{amount}</code> covers bits cheered or subs gifted.</p>'
+      + '<h3>Welcoming First-Time Chatters</h3>'
+      + '<p>Tick <strong>Someone chats for the first time this stream</strong> and the command runs once for each viewer, the first time they say anything. Their name is <code>{user}</code>, so a chat message like <code>Welcome in {user}!</code> greets them. It resets when you start a new stream (a quick reconnect counts as the same stream), and you and anyone on your ignore list are skipped.</p>'
       + '<h3>Ad Breaks</h3>'
       + '<p>The same list has three ad triggers: <strong>Ads are coming up</strong>, <strong>Ads start</strong> and <strong>Ads finish</strong>. They are separate on purpose, so you can warn chat, say something as the break begins, and welcome people back — or use only the one you want.</p>'
       + '<p><code>{adduration}</code> is how many seconds the break runs for. <code>{adnextin}</code> is how long until it starts, which only means anything on the warning.</p>'
@@ -413,6 +444,28 @@ const HELP_CONTENT = {
       + '<p>The chatter list resets automatically the first time SPARK connects to Twitch after launch, or manually via <strong>Reset Session</strong>. Use <strong>Preview (sample names)</strong> to test styling before your chatter list has built up.</p>'
       + '<h3>OBS Overlay</h3>'
       + '<p>Copy the <strong>Overlay URL</strong> and add it as a Browser Source in OBS, then click <strong>Play Credits</strong> when you\'re ready to run them (e.g. at the end of stream).</p>'
+
+      + '<h3>End-of-stream recap</h3>'
+      + '<p>The card at the top of this tab. While you are live SPARK keeps track of new followers, subs, bits, raids, song requests played and who chatted most. When the stream ends it can show you the recap, post a thank-you in chat, and it keeps a history under <strong>Past recaps</strong>. <strong>Copy for Discord</strong> copies a ready-to-paste summary. A stream that drops and comes back within 5 minutes counts as the same stream.</p>'
+  },
+  quotes: {
+    title: 'Quotes',
+    html: '<h3>Overview</h3>'
+      + '<p>Save the best things said on stream. Every quote gets a number, and the game and date are saved with it.</p>'
+      + '<h3>Chat commands</h3>'
+      + '<ul>'
+      + '<li><code>!quote</code> shows a random quote.</li>'
+      + '<li><code>!quote 12</code> shows quote number 12.</li>'
+      + '<li><code>!quote chicken</code> shows a quote with that word in it. If several match, one is picked at random. Several words must all match.</li>'
+      + '<li><code>!addquote text</code> adds a quote. Who can use it is set with the checkboxes.</li>'
+      + '<li><code>!editquote 12 new text</code> and <code>!delquote 12</code> are for mods and you only.</li>'
+      + '</ul>'
+      + '<h3>Showing the game and date</h3>'
+      + '<p>Tick <strong>Show the game</strong> or <strong>Show the date</strong> to add them when a quote is posted, like <em>I like chicken wings - Minecraft, Dec 6, 2026</em>. They are saved with every quote either way, so switching them on later works for older quotes too. The game is whatever category your channel is set to when the quote is added.</p>'
+      + '<h3>Editing and exporting</h3>'
+      + '<p>Click into any quote, game or date in the list to change it. <strong>Export CSV</strong> saves the whole list as a file that opens in Excel or Google Sheets. Deleted numbers are not reused, so quote #12 always means the same quote.</p>'
+      + '<h3>Importing</h3>'
+      + '<p><strong>Import</strong> reads a Mix It Up quote export (.txt) or a file made with Export CSV. Into an empty list the original numbers are kept, so a quote viewers know as #206 is still #206. The game and date come across too, wherever Mix It Up saved them. If you already have quotes, SPARK asks whether to replace them or add the new ones after yours. Undo works for a few seconds after either.</p>'
   },
   diy: {
     title: 'D.I.Y Widgets',
@@ -447,6 +500,7 @@ const HELP_CONTENT = {
       + '<li><strong>Gradient background</strong> fades the sides of each message.</li>'
       + '<li><strong>Gap</strong>, <strong>Max messages kept</strong>, and <strong>Hide after</strong> set the spacing, how many messages stay on screen, and whether old ones fade out on a timer. Chat scrolls off the top and old messages are removed so it never fills memory.</li>'
       + '<li><strong>Single-line messages</strong> cuts long messages off with ... instead of wrapping, and <strong>Max message width</strong> sets where that happens.</li>'
+      + '<li><strong>Chat extras</strong> adds the same extras the Chat overlay has: the "Replying to" bar, first-time chatter tags, real Twitch badges, pronouns, 7TV, BTTV and FFZ emotes, big and gigantified emotes, GIFs, and the message effects (ALL CAPS shaking, ?! jolting, gg sparkles and the rest). Each one only shows up when its switch is on, and each has a starting look. In Custom CSS, <strong>Add the extras guide to my CSS</strong> puts a list of every class name at the bottom of your CSS, with example rules you can switch on by taking off their comment marks.</li>'
       + '<li>Anyone in your Settings ignore list never shows, so bots stay out.</li>'
       + '</ul>'
       + '<h3>Alert options</h3>'
@@ -568,6 +622,62 @@ function initHelpSystem() {
     body.innerHTML = cfg.html;
     modal.classList.add('open');
   };
+  // Help buttons carry data-help="<tab>" instead of an inline onclick, which
+  // the window's security policy does not allow.
+  document.addEventListener('click', function(e) {
+    var b = e.target.closest && e.target.closest('[data-help]');
+    if (b) window.showHelp(b.dataset.help);
+  });
+}
+
+// ── Startup notice and security-policy reports ────────────────────────────────
+function showNoticeBanner(msg){
+  const banner = document.getElementById('noticeBanner');
+  if(!banner) return;
+  banner.querySelector('.msg').textContent = msg;
+  banner.classList.add('on');
+  const x = document.getElementById('noticeBannerX');
+  if(x) x.addEventListener('click', () => banner.classList.remove('on'));
+}
+
+// The window's Content Security Policy blocks anything SPARK did not expect to
+// load. A block is silent in a release build, so each one is reported once as
+// a toast and in the diagnostics log, with the address that was refused.
+function initCspReports(){
+  const seen = new Set();
+  const report = (v) => {
+    const key = v.directive + ' ' + v.uri;
+    if(seen.has(key)) return;
+    seen.add(key);
+    slog('csp', 'blocked ' + v.uri + ' (' + v.directive + ')');
+    toast('SPARK blocked something it did not expect to load:\n' + (v.uri || 'inline content') + ' (' + v.directive + ')\nIf a feature stopped working, please report this message.', 'warn', 12000);
+  };
+  (window.__spkCsp || []).forEach(report);
+  window.__spkCspReport = report;
+}
+
+// Runs one tab's start-up on its own. A tab that throws shows its own error
+// in place of its content instead of taking the whole app down with it.
+async function initTab(id, fn){
+  try{
+    await fn();
+  }catch(err){
+    console.error('[' + id + '] init failed:', err);
+    slog('boot', id + ' init failed: ' + (err && err.stack ? err.stack : err));
+    const pane = document.getElementById('pane-' + id);
+    if(pane){
+      const box = document.createElement('div');
+      box.style.cssText = 'padding:30px;color:var(--warn-ink);background:var(--warn-bg);border-radius:10px;margin:20px;max-width:760px';
+      const h = document.createElement('div');
+      h.style.cssText = 'font-weight:700;margin-bottom:8px';
+      h.textContent = 'This tab failed to load. The rest of SPARK is working.';
+      const pre = document.createElement('pre');
+      pre.style.cssText = 'white-space:pre-wrap;font-size:.78rem;margin:0';
+      pre.textContent = err && err.stack ? err.stack : String(err);
+      box.append(h, pre);
+      pane.prepend(box);
+    }
+  }
 }
 
 // ── Update check ─────────────────────────────────────────────────────────────
@@ -698,6 +808,9 @@ async function boot(){
   store.commands    = data.commands    || { commands:[], automessages:[], cfg:{} };
   store.broadcast   = data.broadcast   || {};
   store.settings    = data.settings    || {};
+  store.quotes      = data.quotes      || {};
+  store.recaps      = data.recaps      || {};
+  store.notes       = data.notes       || {};
   store.twitch_tokens = data.twitch_tokens || {};
   initConnectBanner();
 
@@ -737,27 +850,34 @@ async function boot(){
   // init help system before tabs so modal is ready
   initHelpSystem();
 
+  initCspReports();
+  invoke('take_startup_notice').then(m => { if(m) showNoticeBanner(m); }).catch(()=>{});
+
   // init each tab
-  await initSettings();
+  await initTab('settings', initSettings);
   // initTabChrome() runs before the data file is read, so it sees empty tool
   // toggles AND no saved sidebar layout. Apply both now that settings are in.
   applySavedTabLayout();
   refreshDisabledBanner();
-  await initWheel();
-  await initGiveaway();
-  await initTimers();
-  await initTasks();
-  await initGoals();
-  await initCheckins();
-  initSongRequest();
-  await initChat();
-  await initCounters();
-  await initCredits();
-  await initDiy();
+  await initTab('wheel', initWheel);
+  await initTab('giveaway', initGiveaway);
+  await initTab('timers', initTimers);
+  await initTab('tasks', initTasks);
+  await initTab('goals', initGoals);
+  await initTab('checkins', initCheckins);
+  await initTab('songrequest', initSongRequest);
+  await initTab('chat', initChat);
+  await initTab('counters', initCounters);
+  await initTab('credits', initCredits);
+  await initTab('diy', initDiy);
   // Last of the tabs: its chat handler should see a fully-populated store when
   // it checks for command collisions against Counters, Goals and the rest.
-  await initCommands();
-  await initBroadcast();
+  await initTab('commands', initCommands);
+  await initTab('broadcast', initBroadcast);
+  await initTab('quotes', initQuotes);
+  // The recap card sits at the top of the Credits tab, so it runs after it.
+  await initTab('credits', initRecap);
+  try{ initNotes(); }catch(e){ slog('boot', 'notes failed: ' + e); }
 
   // Scope check runs after every tab exists — "Reconnect now" jumps to Settings,
   // which has to be built by then. It waits on the connection status event, so
@@ -785,6 +905,18 @@ async function boot(){
   });
   await listen('twitch-chat', ev=>{
     window.dispatchEvent(new CustomEvent('spark-chat', {detail: ev.payload}));
+  });
+  // A moderator deleted a message, timed out or banned someone, or cleared
+  // chat. Overlays get this straight from Rust; the app window's own views
+  // (Broadcast chat) listen for it here.
+  await listen('twitch-chat-clear', ev=>{
+    window.dispatchEvent(new CustomEvent('spark-chat-clear', {detail: ev.payload}));
+  });
+  await listen('twitch-chat-status', ev=>{
+    window.dispatchEvent(new CustomEvent('spark-chat-status', {detail: ev.payload}));
+  });
+  await listen('twitch-eventsub-warnings', ev=>{
+    window.dispatchEvent(new CustomEvent('spark-eventsub-warnings', {detail: ev.payload}));
   });
   await listen('twitch-goal', ev=>{
     window.dispatchEvent(new CustomEvent('spark-goal', {detail: ev.payload}));
@@ -844,8 +976,11 @@ async function boot(){
   // Someone tried to launch a second copy of SPARK — it was blocked (a second
   // instance would take a different port and break every overlay URL).
   await listen('spark-second-instance', ()=>{
-    alert('SPARK is already running. This is the running copy.\n\nA second SPARK was blocked because it would take a different port and your OBS overlays would stop updating.');
+    uiAlert('SPARK is already running. This is the running copy.\n\nA second SPARK was blocked because it would take a different port and your OBS overlays would stop updating.');
   });
+
+  // Header status strip, setup checklist and Simulate menu.
+  try{ initHealth(); }catch(e){ slog('boot', 'health strip failed: ' + e); }
 
   // fire-and-forget — never blocks or breaks boot
   wireWhatsNew();
@@ -859,7 +994,7 @@ boot().catch(err => {
   console.error('SPARK boot failed:', err);
   document.body.innerHTML = '<div style="padding:40px;color:#ff5d73;font-family:monospace;background:var(--bg);min-height:100vh">'
     + '<h2 style="color:#ffc83d;margin-bottom:16px">SPARK failed to start</h2>'
-    + '<pre style="white-space:pre-wrap;font-size:.85rem">' + (err && err.stack ? err.stack : String(err)) + '</pre>'
+    + '<pre style="white-space:pre-wrap;font-size:.85rem">' + String(err && err.stack ? err.stack : err).replace(/&/g,'&amp;').replace(/</g,'&lt;') + '</pre>'
     + '<p style="margin-top:20px;color:var(--muted)">Please share this error message.</p>'
     + '</div>';
 });

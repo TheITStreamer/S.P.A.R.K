@@ -14,10 +14,11 @@
 // starting with "/" or ".", so italic /me output is not offered here. It would
 // need a write path on the IRC socket, which is read-only today.
 
-import { store, toolBlocked, liveSet, noteChatter } from './store.js';
-import { $, esc, flash, initDrag } from './utils.js';
+import { store, toolBlocked, liveSet, noteChatter, isIgnored } from './store.js';
+import { $, esc, flash, initDrag, maskBlocked } from './utils.js';
 import { playSound as playAudioFile } from './audio.js';
 import { fontOptionsHtml } from './fonts.js';
+import { uiAlert, uiConfirm, uiPrompt, undoToast, toast } from './ui.js';
 
 const { invoke } = window.__TAURI__.core;
 const dialog = window.__TAURI__.dialog;
@@ -191,7 +192,7 @@ function uid(){ return Math.random().toString(36).slice(2,10); }
 function persist(){
   clearTimeout(saveTimer);
   saveTimer = setTimeout(()=>{
-    invoke('save_commands', { data:{ commands, automessages:automsgs, cfg } }).catch(()=>{});
+    invoke('save_commands', { data:{ commands, automessages:automsgs, cfg, firstChatSeen:[...firstChatSeen] } }).catch(()=>{});
   }, 200);
 }
 
@@ -521,6 +522,9 @@ function reservedOwners(){
 
   // This tab's own chat-management verbs. They're intercepted before command
   // matching, so a command with one of these names could never fire.
+  // Quotes tab
+  ['!quote', '!addquote', '!editquote', '!delquote'].forEach(q => claim(q, 'the Quotes tab'));
+
   claim('!addcom',  'the built-in command manager');
   claim('!editcom', 'the built-in command manager');
   claim('!delcom',  'the built-in command manager');
@@ -1059,7 +1063,47 @@ const EVENT_TRIGGERS = [
   { v:'adwarn',  l:'Ads are coming up' },
   { v:'adstart', l:'Ads start' },
   { v:'adend',   l:'Ads finish' },
+  { v:'firstchat', l:'Someone chats for the first time this stream' },
 ];
+
+// ── First chat this stream ───────────────────────────────────────────────────
+// Who has already spoken this stream, by user id. Saved with the commands data
+// so restarting SPARK mid-stream does not welcome everyone a second time, and
+// cleared when a new stream starts (a quick reconnect is the same stream).
+let firstChatSeen = new Set();
+
+function noteFirstChat(d){
+  const id = String(d.user_id || d.username || '').toLowerCase();
+  if(!id || firstChatSeen.has(id)) return false;
+  firstChatSeen.add(id);
+  persist();
+  return true;
+}
+
+window.addEventListener('spark-stream-start', () => {
+  firstChatSeen = new Set();
+  persist();
+});
+
+async function fireFirstChat(d){
+  if(d.is_broadcaster) return;
+  if(isIgnored(String(d.username || '').toLowerCase())) return;
+  if(!noteFirstChat(d)) return;
+  const hits = commands.filter(c => c.enabled !== false && Array.isArray(c.events) && c.events.includes('firstchat'));
+  if(!hits.length) return;
+  if(toolBlocked('commands', d.display || d.username)) return;
+  for(const cmd of hits){
+    if(!(await conditionsMet(cmd))) continue;
+    await runActions(cmd, {
+      user:   d.display || d.username || '',
+      login:  d.username || '',
+      userId: d.user_id || '',
+      args:   d.username || '',   // {targetusername}, {followage} etc. follow the new chatter
+      isMod: !!d.is_mod, isSub: !!d.is_sub, isVip: !!d.is_vip,
+      cmd, userCount: 0,
+    });
+  }
+}
 
 window.addEventListener('spark-goal', async e => {
   const d = e.detail || {};
@@ -1097,6 +1141,7 @@ window.addEventListener('spark-chat', async e => {
   // Feeds {chatters} and {randomuser}. Everyone who speaks counts, including
   // people running commands.
   noteChatter(d.username, d.display || d.username);
+  fireFirstChat(d).catch(()=>{});
 
   const msg = String(d.message || '').trim();
   if(!msg || msg[0] !== '!') return;
@@ -1159,7 +1204,9 @@ window.addEventListener('spark-redeem', async e => {
     user:   d.user_name || d.user_login || '',
     login:  d.user_login || '',
     userId: d.user_id || '',
-    args:   d.user_input || '',
+    // Redeem text is checked against Settings > Blocked words before any
+    // command can repeat it.
+    args:   maskBlocked(d.user_input || '').text,
     cmd, userCount,
   });
 });
@@ -1481,7 +1528,9 @@ function renderList(){
           const sub = `${uniq.join(' + ') || 'no actions'} · ${perm ? perm.l : 'Everyone'}${when}${ev}`;
           return listRowHtml(c, sub, c.enabled !== false, i);
         }).join('')
-      : `<div class="hint">${q ? 'Nothing matches that search.' : 'No commands yet. Click <strong>+ New command</strong>.'}</div>`;
+      : (q ? `<div class="hint">Nothing matches that search.</div>`
+           : `<div class="hint">No commands yet. Click <strong>+ New command</strong>, or start with a ready-made set:</div>
+              <button class="btn-sm btn-gold" id="cmdStarterEmpty" style="width:100%;margin-top:8px">Add starter commands…</button>`);
   } else {
     const rows = automsgs.map((m,i)=>({m,i})).filter(({m}) => !q || (m.name||'').toLowerCase().includes(q));
     host.innerHTML = rows.length
@@ -1492,6 +1541,13 @@ function renderList(){
         }).join('')
       : `<div class="hint">${q ? 'Nothing matches that search.' : 'No auto messages yet. Click <strong>+ New message</strong>.'}</div>`;
   }
+
+  // An empty list carries its own starter button; the one under the list
+  // would just repeat it.
+  const se = $('cmdStarterEmpty');
+  if(se) se.addEventListener('click', openStarterPicker);
+  const sw = $('cmdStarterWrap');
+  if(sw) sw.style.display = (mode === 'commands' && !se) ? 'block' : 'none';
 
   host.querySelectorAll('.cmd-row').forEach(row => {
     row.addEventListener('click', ev => {
@@ -1962,7 +2018,13 @@ function wireCommandEditor(c){
   });
   validateAliases();
 
-  $('cmdEdPerm').addEventListener('change', e => { c.permission = e.target.value; persist(); renderList(); });
+  $('cmdEdPerm').addEventListener('change', e => {
+    c.permission = e.target.value; persist(); renderList();
+    const presses = (c.actions || []).some(a => a.type === 'keypress');
+    if(presses && (c.permission === 'viewer' || c.permission === 'follower' || c.permission === 'sub')){
+      toast('Heads up: this command presses keys on your PC, and now viewers can trigger it. The key goes to whatever window is focused at that moment.', 'warn', 9000);
+    }
+  });
   $('cmdEdCd').addEventListener('change',  e => { c.cooldown = Math.max(0, parseInt(e.target.value)||0); persist(); });
   $('cmdEdUcd').addEventListener('change', e => { c.userCooldown = Math.max(0, parseInt(e.target.value)||0); persist(); });
   $('cmdEdReward').addEventListener('change', e => { c.rewardId = e.target.value; persist(); });
@@ -1997,6 +2059,12 @@ function wireCommandEditor(c){
     const a = newAction($('cmdEdAddType').value);
     c.actions.push(a);
     collapsed.delete(a.aid);   // a brand new action opens — you just added it to edit it
+    // A keypress lands in whatever window has focus, so a command that presses
+    // keys starts out mods-only. It can be changed back in "Who can use it".
+    if(a.type === 'keypress' && (c.permission || 'viewer') !== 'mod' && c.permission !== 'broadcaster'){
+      c.permission = 'mod';
+      toast('This command presses keys on your PC, so "Who can use it" was set to Mods only. Change it back if you want viewers to use it.', 'warn', 9000);
+    }
     persist(); renderCommandEditor(c); renderList();
   });
 
@@ -2017,7 +2085,7 @@ function wireCommandEditor(c){
       // focus — which, when you click Test, is SPARK.
       invoke('send_keypress', { combo: a.combo || '' })
         .then(()=>flash(el, 'Sent'))
-        .catch(e=>{ alert(String(e)); });
+        .catch(e=>{ uiAlert(String(e)); });
     }
     else if(act === 'up' && i > 0){ c.actions.splice(i-1,0,c.actions.splice(i,1)[0]); persist(); renderCommandEditor(c); }
     else if(act === 'down' && i < c.actions.length-1){ c.actions.splice(i+1,0,c.actions.splice(i,1)[0]); persist(); renderCommandEditor(c); }
@@ -2205,10 +2273,17 @@ function wireCommandEditor(c){
   });
 
   $('cmdEdDelete').addEventListener('click', () => {
-    if(!confirm(`Delete ${c.name}?`)) return;
+    const at = commands.findIndex(x => x.id === c.id);
     commands = commands.filter(x => x.id !== c.id);
     selId = null;
     persist(); renderList(); renderEditor();
+    undoToast(`Deleted ${c.name || 'command'}.`, {
+      onUndo: () => {
+        commands.splice(Math.max(0, Math.min(at, commands.length)), 0, c);
+        selId = c.id;
+        persist(); renderList(); renderEditor();
+      },
+    });
   });
 }
 
@@ -2304,10 +2379,17 @@ function renderAutoEditor(m){
   $('amAdd').addEventListener('click', () => { m.messages = m.messages || []; m.messages.push(''); persist(); renderAutoMessages(m); });
   $('amTest').addEventListener('click', async () => { flash($('amTest'), 'Posted'); await autoFire(m); });
   $('amDelete').addEventListener('click', () => {
-    if(!confirm(`Delete "${m.name}"?`)) return;
+    const at = automsgs.findIndex(x => x.id === m.id);
     automsgs = automsgs.filter(x => x.id !== m.id);
     selId = null;
     persist(); renderList(); renderEditor();
+    undoToast(`Deleted "${m.name || 'auto message'}".`, {
+      onUndo: () => {
+        automsgs.splice(Math.max(0, Math.min(at, automsgs.length)), 0, m);
+        selId = m.id;
+        persist(); renderList(); renderEditor();
+      },
+    });
   });
 }
 
@@ -2338,6 +2420,7 @@ export async function initCommands(){
   commands = Array.isArray(d.commands) ? d.commands : [];
   automsgs = Array.isArray(d.automessages) ? d.automessages : [];
   cfg = Object.assign({ autoPauseOffline:true, adWarnSeconds:60 }, d.cfg || {});
+  firstChatSeen = new Set(Array.isArray(d.firstChatSeen) ? d.firstChatSeen : []);
 
   // Old saves predate some fields; fill them in so the editor never reads
   // undefined and writes NaN back to disk.

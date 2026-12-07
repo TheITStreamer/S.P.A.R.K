@@ -13,6 +13,9 @@ export const store = {
   commands: { commands:[], automessages:[], cfg:{} },
   settings: {},
   broadcast: {},
+  quotes: {},
+  recaps: {},
+  notes: {},
   twitch_tokens: {},
   overlayUrls: {},
   twitch: { connected:false, userId:'', login:'', clientId:'' },
@@ -166,6 +169,7 @@ export const TOOL_DEFS = [
   { id:'checkins',    label:'Check-ins' },
   { id:'counters',    label:'Counters' },
   { id:'commands',    label:'Commands' },
+  { id:'quotes',      label:'Quotes' },
 ];
 
 const TOOL_DEFAULT_MSG = {
@@ -178,6 +182,7 @@ const TOOL_DEFAULT_MSG = {
   checkins:    'Check-ins are turned off right now.',
   counters:    'Counters are turned off right now.',
   commands:    'Commands are turned off right now.',
+  quotes:      'Quotes are turned off right now.',
 };
 
 export function toolDefaultMsg(id){

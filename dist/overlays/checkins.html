@@ -83,7 +83,7 @@ const queue = document.getElementById('queue');
 
 function applyFirstStyles(cfg){
   firstBlock.className = 'show ' + (cfg.pos||'top-right');
-  firstBlock.style.background   = cfg.bgColor    || '#262040';
+  firstBlock.style.background   = (cfg.bgColor && !/^var\(/.test(cfg.bgColor)) ? cfg.bgColor : '#262040';
   firstBlock.style.borderColor  = cfg.borderColor|| '#ffc83d';
   firstBlock.style.fontFamily   = `'${cfg.font||'Segoe UI'}',sans-serif`;
   firstBlock.style.fontSize     = (cfg.fontSize||15)+'px';
@@ -128,7 +128,7 @@ on('checkin', ev=>{
 
   const card = document.createElement('div');
   card.className = `ci-card shape-${ev.shape||'rounded'}`;
-  card.style.background = ev.bgColor||'#262040';
+  card.style.background = (ev.bgColor && !/^var\(/.test(ev.bgColor)) ? ev.bgColor : '#262040';
   card.style.borderColor = ev.borderColor||'#ffc83d';
   card.style.color = ev.textColor||'#ffffff';
   card.style.fontFamily = `'${ev.font||'Segoe UI'}',sans-serif`;

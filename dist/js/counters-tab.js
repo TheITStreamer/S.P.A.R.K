@@ -1,13 +1,14 @@
 import { store, toolBlocked, toolEnabled } from './store.js';
 import { $, esc, renderOverlayBar } from './utils.js';
 import { fontOptionsHtml } from './fonts.js';
+import { uiAlert, uiConfirm, uiPrompt, undoToast, toast } from './ui.js';
 
 const { invoke } = window.__TAURI__.core;
 
 // ── Themes (same lightweight pattern as the Goals tab) ─────────────────────────
 const THEMES = {
   'Gold':       { bgColor:'#1a1230', borderColor:'#ffc83d', textColor:'#ffffff', valueColor:'#ffc83d' },
-  'Neon Green': { bgColor:'#0d1a0d', borderColor:'#3ddc97', textColor:'var(--ok-ink)', valueColor:'#3ddc97' },
+  'Neon Green': { bgColor:'#0d1a0d', borderColor:'#3ddc97', textColor:'#caffbf', valueColor:'#3ddc97' },
   'Twitch':     { bgColor:'#1a0d2e', borderColor:'#9146ff', textColor:'#ffffff', valueColor:'#bf94ff' },
   'Ocean':      { bgColor:'#0a1628', borderColor:'#4cc3ff', textColor:'#90e0ef', valueColor:'#4cc3ff' },
   'Sunset':     { bgColor:'#1a0d0d', borderColor:'#ff5d73', textColor:'#ffffff', valueColor:'#ffc83d' },
@@ -180,8 +181,8 @@ function wireListEvents(){
     });
   });
   el.querySelectorAll('[data-del]').forEach(btn=>{
-    btn.addEventListener('click', ()=>{
-      if(!confirm('Remove this counter?')) return;
+    btn.addEventListener('click', async ()=>{
+      if(!(await uiConfirm('Remove this counter?', { okText:'Remove', danger:true }))) return;
       counters = counters.filter(c=>c.id!==btn.dataset.del);
       renderList(); persist(); pushOverlay();
     });

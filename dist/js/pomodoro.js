@@ -3,6 +3,7 @@
 import { $, esc, flash } from './utils.js';
 import { playSound as playAudioFile, playBeep } from './audio.js';
 import { liveSet } from './store.js';
+import { uiAlert, uiConfirm, uiPrompt, undoToast, toast } from './ui.js';
 
 const { invoke } = window.__TAURI__.core;
 
@@ -43,7 +44,7 @@ let cfg = {
   modeId: 'classic',
   customModes: [],            // {id,name,work,short,long,sprints}
   theme: 'Tomato Classic',
-  customTheme: { bg:'#221a3a', text:'var(--ink)', accent:'#ffc83d', work:'#ffc83d', brk:'#7dd490', border:'#3a2f63', radius:16 },
+  customTheme: { bg:'#221a3a', text:'#f5f1ff', accent:'#ffc83d', work:'#ffc83d', brk:'#7dd490', border:'#3a2f63', radius:16 },
   autoStart: true,
   soundEnabled: true,
   soundPath: null,            // optional MP3; falls back to built-in beep
@@ -278,7 +279,7 @@ function renderControls(){
     </div>`;
 
   const w=(id,fn)=>{ const b=$(id); if(b) b.addEventListener('click',fn); };
-  w('pmStart',start); w('pmPause',pause); w('pmExtend',()=>extend(5)); w('pmSkip',skip); w('pmReset',()=>{ if(confirm('Reset the pomodoro cycle?')) reset(); });
+  w('pmStart',start); w('pmPause',pause); w('pmExtend',()=>extend(5)); w('pmSkip',skip); w('pmReset',async()=>{ if(await uiConfirm('Reset the pomodoro cycle?', { okText:'Reset' })) reset(); });
   updatePreview();
 }
 
@@ -436,9 +437,9 @@ function wireUI(){
     renderPomodoroUI(); save();
   });
 
-  w('pmMode','change',e=>{
+  w('pmMode','change',async e=>{
     cfg.modeId=e.target.value; editingModeId=null;
-    if(run.phase!=='idle' && !confirm('Mode changed. Reset the current cycle to apply timings now? (Cancel keeps the current phase running.)')){
+    if(run.phase!=='idle' && !(await uiConfirm('Mode changed. Reset the current cycle to apply timings now?', { okText:'Reset now', cancelText:'Keep current phase' }))){
       renderPomodoroUI(); save(); return;
     }
     if(run.phase!=='idle') run={ phase:'idle', sprint:1, endsAt:0, paused:false, pausedRemain:0, next:null, done:0 };
@@ -450,7 +451,7 @@ function wireUI(){
   // custom editor
   w('pmCmSave','click',()=>{
     const name=$('pmCmName').value.trim();
-    if(!name){ alert('Enter a mode name.'); return; }
+    if(!name){ uiAlert('Enter a mode name.'); return; }
     const vals={
       name,
       work:Math.max(1,+$('pmCmWork').value||25),
@@ -467,8 +468,8 @@ function wireUI(){
     }
     editingModeId=null; renderPomodoroUI(); save();
   });
-  w('pmCmDelete','click',()=>{
-    if(!confirm('Delete this custom mode?')) return;
+  w('pmCmDelete','click',async()=>{
+    if(!(await uiConfirm('Delete this custom mode?', { okText:'Delete', danger:true }))) return;
     cfg.customModes=cfg.customModes.filter(x=>x.id!==editingModeId);
     if(cfg.modeId===editingModeId) cfg.modeId='classic';
     editingModeId=null; renderPomodoroUI(); save();
@@ -595,6 +596,8 @@ export function initPomodoro(saved, apiObj){
     if(saved.cfg) deepMerge(cfg, saved.cfg);
     if(saved.run) deepMerge(run, saved.run);
   }
+  // Overlays cannot read the app's theme colours; replace one saved as var(--...).
+  if(cfg.customTheme && /^var\(/.test(String(cfg.customTheme.text||''))) cfg.customTheme.text='#f5f1ff';
   // sanity: if app was closed mid-phase and time elapsed, hold at "await next"
   const running = run.phase==='work'||run.phase==='short'||run.phase==='long';
   if(running && !run.paused && Date.now()>=run.endsAt){

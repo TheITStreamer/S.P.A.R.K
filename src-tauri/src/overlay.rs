@@ -25,6 +25,7 @@ const BAR_RENDERER:  &str = include_str!("../../dist/js/bar-renderer.js");
 const CHAT_DEFAULTS: &str = include_str!("../../dist/js/chat-defaults.js");
 const CREDITS_DEFAULTS: &str = include_str!("../../dist/js/credits-defaults.js");
 const DIY_RUNTIME:   &str = include_str!("../../dist/js/diy-runtime.js");
+const CHAT_FX:       &str = include_str!("../../dist/js/chat-fx.js");
 
 pub fn start_server(app: tauri::AppHandle) {
     std::thread::spawn(move || {
@@ -128,6 +129,16 @@ fn handle(app: &tauri::AppHandle, request: tiny_http::Request) {
     //
     // There are no write routes at all, so nothing here can be made to CHANGE
     // anything — worth keeping that way.
+    // Only answer requests addressed to this machine by name. A web page can
+    // point its own domain at 127.0.0.1 (DNS rebinding) and then read this
+    // server as if it were same-origin; the Host header still carries that
+    // page's domain, which is what this check refuses. OBS and the app always
+    // send localhost or 127.0.0.1.
+    if !host_allowed(&request) {
+        let _ = request.respond(Response::from_string("forbidden").with_status_code(403));
+        return;
+    }
+
     if request.method() == &tiny_http::Method::Options {
         let mut r = Response::from_string("").with_status_code(204);
         r.add_header(Header::from_bytes("Access-Control-Allow-Origin","*").unwrap());
@@ -136,8 +147,6 @@ fn handle(app: &tauri::AppHandle, request: tiny_http::Request) {
         let _ = request.respond(r);
         return;
     }
-    let shared = app.state::<Shared>();
-
     match path {
         "/"         | "/master"   => { html(request, MASTER_HTML);   return; }
         "/wheel"                  => { html(request, WHEEL_HTML);     return; }
@@ -163,6 +172,7 @@ fn handle(app: &tauri::AppHandle, request: tiny_http::Request) {
         "/js/chat-defaults.js"    => { js(request, CHAT_DEFAULTS);    return; }
         "/js/credits-defaults.js" => { js(request, CREDITS_DEFAULTS); return; }
         "/js/diy-runtime.js"      => { js(request, DIY_RUNTIME);      return; }
+        "/js/chat-fx.js"          => { js(request, CHAT_FX);          return; }
         "/fonts.css"              => { serve_fonts_css(app, request);  return; }
         _ => {}
     }
@@ -174,90 +184,105 @@ fn handle(app: &tauri::AppHandle, request: tiny_http::Request) {
     }
 
     if path == "/events" {
-        // ?since=N&tool=wheel (tool filter optional)
-        let qs = url.split('?').nth(1).unwrap_or("");
-        let since: u64 = qs.split('&').find(|s| s.starts_with("since="))
-            .and_then(|s| s[6..].parse().ok()).unwrap_or(0);
-        let tool_filter: Option<String> = qs.split('&').find(|s| s.starts_with("tool="))
-            .map(|s| s[5..].to_string());
-
-        let deadline = Instant::now() + Duration::from_secs(25);
-        let body;
-        // Checking "anything new?" and waiting on the condvar used to use TWO
-        // different locks (this one for the check, a separate dummy
-        // overlay_wake_lock for the wait) with a gap between them. A push
-        // landing — and calling notify_all() — in that gap woke no one, since
-        // nothing was waiting on the condvar yet; the waiter then slept out
-        // the rest of its window (up to 5s) before its next timeout-driven
-        // recheck finally noticed the event. That's what produced the
-        // inconsistent multi-second visual lag (audio never went through this
-        // path, so it was never affected). Holding ONE lock continuously
-        // across both the check and the wait closes that gap: wait_timeout
-        // atomically releases this lock and starts waiting as a single step,
-        // so a push's notify_all() can never fire into a moment where nobody
-        // is listening.
-        let mut q = shared.overlay_events.lock().unwrap();
-        loop {
-            let latest = shared.overlay_seq.load(Ordering::SeqCst);
-            let events: Vec<serde_json::Value> = q.iter()
-                .filter(|(id, _)| *id > since)
-                .filter(|(_, payload)| {
-                    if let Some(ref tf) = tool_filter {
-                        if let Ok(v) = serde_json::from_str::<serde_json::Value>(payload) {
-                            return v.get("_tool").and_then(|x| x.as_str()).unwrap_or("") == tf;
-                        }
-                    }
-                    true
-                })
-                .map(|(_, payload)| serde_json::from_str(payload).unwrap_or(serde_json::json!({})))
-                .collect();
-
-            let now = Instant::now();
-            if !events.is_empty() || since == 0 || now >= deadline {
-                // Drop the events lock before taking any snapshot locks below —
-                // they're independent mutexes with no other ordering
-                // established against this one, so there's no reason to nest.
-                drop(q);
-                let snapshot = if since == 0 {
-                    let tool = tool_filter.as_deref().unwrap_or("master");
-                    match tool {
-                        "wheel"    => shared.overlay_wheel.lock().unwrap().clone(),
-                        "giveaway" => shared.overlay_giveaway.lock().unwrap().clone(),
-                        "timers"   => shared.overlay_timers.lock().unwrap().clone(),
-                        "tasks"    => shared.overlay_tasks.lock().unwrap().clone(),
-                        "pomodoro" => shared.overlay_pomodoro.lock().unwrap().clone(),
-                        "goals"    => shared.overlay_goals.lock().unwrap().clone(),
-                        "checkins" => shared.overlay_checkins.lock().unwrap().clone(),
-                        "srqueue"  => shared.overlay_srqueue.lock().unwrap().clone(),
-                        "chat"     => shared.overlay_chat.lock().unwrap().clone(),
-                        "counters" => shared.overlay_counters.lock().unwrap().clone(),
-                        "credits"  => shared.overlay_credits.lock().unwrap().clone(),
-                        _ => {
-                            let vis = shared.tool_visibility.lock().unwrap().clone();
-                            let border = shared.master_border.lock().unwrap().clone();
-                            serde_json::json!({ "visibility": vis, "borderColor": border }).to_string()
-                        }
-                    }
-                } else { String::new() };
-                let snap_val: serde_json::Value = if !snapshot.is_empty() {
-                    serde_json::from_str(&snapshot).unwrap_or(serde_json::Value::Null)
-                } else { serde_json::Value::Null };
-                body = serde_json::json!({
-                    "latest": latest,
-                    "events": events,
-                    "snapshot": snap_val,
-                }).to_string();
-                break;
-            }
-            // Spurious wakeups just loop back and recheck.
-            let wait = (deadline - now).min(Duration::from_secs(5));
-            q = shared.overlay_wake.wait_timeout(q, wait).unwrap().0;
-        }
-        json_resp(request, body);
+        // A long-poll can wait up to 25s. Running it on its own thread keeps
+        // the 16 workers free for pages, fonts, sounds and images, however
+        // many overlays and D.I.Y widgets are open in OBS.
+        let app = app.clone();
+        std::thread::spawn(move || serve_events(&app, request, &url));
         return;
     }
 
     let _ = request.respond(Response::from_string("not found").with_status_code(404));
+}
+
+fn host_allowed(request: &tiny_http::Request) -> bool {
+    let host = request.headers().iter()
+        .find(|h| h.field.equiv("Host"))
+        .map(|h| h.value.as_str().to_ascii_lowercase());
+    let host = match host { Some(h) => h, None => return true };
+    // Strip the port: "localhost:4747" -> "localhost", "[::1]:4747" -> "[::1]".
+    let name = if host.starts_with('[') {
+        host.split(']').next().map(|s| format!("{}]", s)).unwrap_or_default()
+    } else {
+        host.split(':').next().unwrap_or("").to_string()
+    };
+    matches!(name.as_str(), "localhost" | "127.0.0.1" | "[::1]")
+}
+
+// Decrements the live-overlay count however serve_events returns.
+struct ClientGuard<'a>(&'a std::sync::atomic::AtomicU64);
+impl Drop for ClientGuard<'_> {
+    fn drop(&mut self) { self.0.fetch_sub(1, Ordering::SeqCst); }
+}
+
+fn serve_events(app: &tauri::AppHandle, request: tiny_http::Request, url: &str) {
+    let shared = app.state::<Shared>();
+    shared.overlay_clients.fetch_add(1, Ordering::SeqCst);
+    let _guard = ClientGuard(&shared.overlay_clients);
+
+    // ?since=N&tool=wheel (tool filter optional)
+    let qs = url.split('?').nth(1).unwrap_or("");
+    let since: u64 = qs.split('&').find(|s| s.starts_with("since="))
+        .and_then(|s| s[6..].parse().ok()).unwrap_or(0);
+    let tool_filter: Option<String> = qs.split('&').find(|s| s.starts_with("tool="))
+        .map(|s| s[5..].to_string());
+
+    let deadline = Instant::now() + Duration::from_secs(25);
+    let body;
+    // The "anything new?" check and the condvar wait share one lock, held
+    // continuously: wait_timeout releases it and starts waiting as a single
+    // step, so a push's notify_all() can never land while nobody is waiting.
+    let mut q = shared.overlay_events.lock().unwrap();
+    loop {
+        let latest = shared.overlay_seq.load(Ordering::SeqCst);
+        let events: Vec<serde_json::Value> = q.iter()
+            .filter(|(id, _, _)| *id > since)
+            .filter(|(_, tool, _)| match tool_filter { Some(ref tf) => tool == tf, None => true })
+            .map(|(_, _, payload)| serde_json::from_str(payload).unwrap_or(serde_json::json!({})))
+            .collect();
+
+        let now = Instant::now();
+        if !events.is_empty() || since == 0 || now >= deadline {
+            // The snapshot mutexes are independent of the events lock, so it
+            // is released before any of them is taken.
+            drop(q);
+            let snapshot = if since == 0 {
+                let tool = tool_filter.as_deref().unwrap_or("master");
+                match tool {
+                    "wheel"    => shared.overlay_wheel.lock().unwrap().clone(),
+                    "giveaway" => shared.overlay_giveaway.lock().unwrap().clone(),
+                    "timers"   => shared.overlay_timers.lock().unwrap().clone(),
+                    "tasks"    => shared.overlay_tasks.lock().unwrap().clone(),
+                    "pomodoro" => shared.overlay_pomodoro.lock().unwrap().clone(),
+                    "goals"    => shared.overlay_goals.lock().unwrap().clone(),
+                    "checkins" => shared.overlay_checkins.lock().unwrap().clone(),
+                    "srqueue"  => shared.overlay_srqueue.lock().unwrap().clone(),
+                    "chat"     => shared.overlay_chat.lock().unwrap().clone(),
+                    "counters" => shared.overlay_counters.lock().unwrap().clone(),
+                    "credits"  => shared.overlay_credits.lock().unwrap().clone(),
+                    _ => {
+                        let vis = shared.tool_visibility.lock().unwrap().clone();
+                        let border = shared.master_border.lock().unwrap().clone();
+                        serde_json::json!({ "visibility": vis, "borderColor": border }).to_string()
+                    }
+                }
+            } else { String::new() };
+            let snap_val: serde_json::Value = if !snapshot.is_empty() {
+                serde_json::from_str(&snapshot).unwrap_or(serde_json::Value::Null)
+            } else { serde_json::Value::Null };
+            body = serde_json::json!({
+                "boot": shared.boot_id,
+                "latest": latest,
+                "events": events,
+                "snapshot": snap_val,
+            }).to_string();
+            break;
+        }
+        // Spurious wakeups just loop back and recheck.
+        let wait = (deadline - now).min(Duration::from_secs(5));
+        q = shared.overlay_wake.wait_timeout(q, wait).unwrap().0;
+    }
+    json_resp(request, body);
 }
 
 // ── D.I.Y native widget renderer ──────────────────────────────────────────────
@@ -315,13 +340,50 @@ const DIY_HOST_TEMPLATE: &str = r#"<!DOCTYPE html>
 @keyframes spk-out-hslide-right{to{transform:translateX(110vw)}}
 @keyframes spk-out-hslide-up{to{transform:translateY(-110vh)}}
 @keyframes spk-out-hslide-down{to{transform:translateY(110vh)}}
+/* Chat extras. These only appear when switched on under Chat extras in the
+   D.I.Y tab. They come first so the widget's own CSS can restyle any of them. */
+.msg-reply{display:block;font-size:.75em;opacity:.85;margin-bottom:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.msg-reply-name{font-weight:800}
+.first-chat-label{display:inline-block;font-size:.7em;font-weight:800;padding:1px 7px;border-radius:999px;background:#ffd23f;color:#141018;margin-right:6px;vertical-align:middle}
+.msg.first-chat .msg-text{outline:2px solid #ffd23f;outline-offset:1px}
+.badge-twitch{height:1.2em;vertical-align:-0.2em;margin-right:4px}
+.msg-pronoun{display:inline-block;font-size:.7em;font-weight:700;padding:1px 6px;border-radius:5px;background:rgba(255,255,255,.15);color:#fff;margin-right:6px;vertical-align:middle}
+.msg.big-emote .msg-text,.msg.giant-emote .msg-text,.msg.has-gif .msg-text{display:inline-block}
+.emote.emote-big{height:3.5em}
+.emote.emote-giant{height:7em}
+.msg-gif{display:block;max-height:9em;max-width:100%;border-radius:8px;margin:4px 0}
+.emote-stack{display:inline-grid;vertical-align:middle}
+.emote-stack>img{grid-area:1/1;justify-self:center;align-self:center}
+.msg[class*="fx-"] .msg-text{display:inline-block}
+.msg.fx-caps .msg-text{font-size:1.25em;font-weight:900;animation:spk-fx-shake .3s linear infinite}
+.msg.fx-interrobang .msg-text{animation:spk-fx-jolt .55s ease-out .4s 2 both}
+.msg.fx-manybang .msg-text{animation:spk-fx-shake .12s linear .4s var(--fxn,12) both}
+.msg.fx-laugh .msg-text{transform-origin:50% 100%;animation:spk-fx-laugh .5s ease-in-out .4s 4 both}
+.msg.fx-hype .msg-inner{position:relative}
+.msg.fx-o7 .msg-text{animation:spk-fx-salute .6s cubic-bezier(.2,1.4,.5,1) .4s 1 both}
+.msg.fx-f .msg-inner{filter:grayscale(1);opacity:.8;animation:spk-in-fade 2s ease both}
+.msg.fx-bang .msg-text{animation:spk-fx-pop .45s cubic-bezier(.3,1.6,.5,1) .4s 1 both}
+.msg.fx-question .msg-text{transform-origin:50% 90%;animation:spk-fx-tilt 1.6s ease-in-out .4s 1 both}
+.msg.fx-quote .msg-text{font-style:italic}
+.msg.fx-emoji .msg-text{font-size:2.6em;line-height:1.1}
+.msg.fx-long,.msg.fx-long .msg-inner{animation-duration:1.1s}
+.fx-sparkles{position:absolute;left:50%;top:50%;width:0;height:0;pointer-events:none}
+.fx-sparkles>i{position:absolute;font-style:normal;font-size:14px;color:var(--spark,#ffd23f);opacity:0;text-shadow:0 0 6px var(--spark,#ffd23f);animation:spk-fx-spark .9s ease-out var(--sd,0s) 1 forwards}
+@keyframes spk-fx-pop{0%{transform:scale(1)}40%{transform:scale(1.18)}100%{transform:scale(1)}}
+@keyframes spk-fx-tilt{0%,100%{transform:rotate(0)}20%{transform:rotate(-7deg)}45%{transform:rotate(6deg)}70%{transform:rotate(-3deg)}}
+@keyframes spk-fx-jolt{0%{transform:none;text-shadow:none}15%{transform:translate(-4px,-2px) scale(1.12);text-shadow:0 0 14px var(--flash,#ffd23f),0 0 2px var(--flash,#ffd23f)}35%{transform:translate(4px,1px) scale(1.05)}55%{transform:translate(-2px,0)}100%{transform:none;text-shadow:none}}
+@keyframes spk-fx-shake{0%{transform:translate(0,0)}25%{transform:translate(var(--fxs,2px),calc(var(--fxs,2px) * -.5)) rotate(-1deg)}50%{transform:translate(calc(var(--fxs,2px) * -1),calc(var(--fxs,2px) * .5))}75%{transform:translate(calc(var(--fxs,2px) * .5),var(--fxs,2px)) rotate(1deg)}100%{transform:translate(0,0)}}
+@keyframes spk-fx-laugh{0%,100%{transform:rotate(0) translateY(0)}25%{transform:rotate(-4deg) translateY(-2px)}75%{transform:rotate(4deg) translateY(-2px)}}
+@keyframes spk-fx-salute{0%{transform:translateY(16px);opacity:.3}60%{transform:translateY(-5px);opacity:1}100%{transform:translateY(0);opacity:1}}
+@keyframes spk-fx-spark{0%{transform:translate(0,0) scale(.4);opacity:0}20%{opacity:1}100%{transform:translate(var(--dx),var(--dy)) scale(1.1) rotate(90deg);opacity:0}}
 %%FONT_CSS%%
 /* ── active styling (designer or custom CSS) ── */
 %%USER_CSS%%</style>
 </head><body>
 %%SKELETON%%
 %%AUDIO%%
-<script>window.SPARK_WIDGET_ID='%%ID%%';window.SPARK_WIDGET_TYPE='%%TYPE%%';window.SPARK_WIDGET_EVENTS=%%EVENTS%%;window.SPARK_WIDGET_OUTMS=%%OUTMS%%;window.SPARK_WIDGET_SCROLL='%%SCROLL%%';window.SPARK_WIDGET_ICONS=%%ICONS%%;window.SPARK_WIDGET_ALERTTEXT=%%ALERTTEXT%%;window.SPARK_WIDGET_ROLESTYLE=%%ROLESTYLE%%;window.SPARK_WIDGET_IGNORE=%%IGNORE%%;window.SPARK_WIDGET_SHOWEVENTS=%%SHOWEVENTS%%;window.SPARK_WIDGET_SHOWTOP=%%SHOWTOP%%;window.SPARK_WIDGET_CHATEVENTTEXT=%%CHATEVENTTEXT%%;window.SPARK_WIDGET_MAXMSG=%%MAXMSG%%;window.SPARK_WIDGET_HIDEMS=%%HIDEMS%%;window.SPARK_WIDGET_DURMS=%%DURMS%%;</script>
+<script>window.SPARK_WIDGET_ID='%%ID%%';window.SPARK_WIDGET_TYPE='%%TYPE%%';window.SPARK_WIDGET_EVENTS=%%EVENTS%%;window.SPARK_WIDGET_OUTMS=%%OUTMS%%;window.SPARK_WIDGET_SCROLL='%%SCROLL%%';window.SPARK_WIDGET_ICONS=%%ICONS%%;window.SPARK_WIDGET_ALERTTEXT=%%ALERTTEXT%%;window.SPARK_WIDGET_ROLESTYLE=%%ROLESTYLE%%;window.SPARK_WIDGET_IGNORE=%%IGNORE%%;window.SPARK_WIDGET_SHOWEVENTS=%%SHOWEVENTS%%;window.SPARK_WIDGET_SHOWTOP=%%SHOWTOP%%;window.SPARK_WIDGET_CHATEVENTTEXT=%%CHATEVENTTEXT%%;window.SPARK_WIDGET_MAXMSG=%%MAXMSG%%;window.SPARK_WIDGET_HIDEMS=%%HIDEMS%%;window.SPARK_WIDGET_DURMS=%%DURMS%%;window.SPARK_WIDGET_EXTRAS=%%EXTRAS%%;</script>
+<script src="/js/chat-fx.js"></script>
 <script src="/js/diy-runtime.js"></script>
 </body></html>"#;
 
@@ -414,6 +476,9 @@ fn build_diy_page(w: &serde_json::Value, ignore_json: &str, imported_families: &
     // everyone wants their name on stream.
     let show_top = w.get("showTop").and_then(|x| x.as_bool()).unwrap_or(false);
     let chatevent_json = script_safe(w.get("chatEventText").cloned().unwrap_or_else(default_chatevent_text).to_string());
+    // Chat extras (reply bar, badges, pronouns, outside emotes, message effects).
+    // Everything is off unless switched on for this widget.
+    let extras_json = script_safe(w.get("extras").filter(|v| v.is_object()).cloned().unwrap_or_else(|| serde_json::json!({})).to_string());
 
     // Chat message limit + timed hide; alert on-screen duration (seconds -> ms).
     let max_msg = style.and_then(|s| s.get("maxMsg")).and_then(|x| x.as_u64()).unwrap_or(20);
@@ -486,6 +551,7 @@ fn build_diy_page(w: &serde_json::Value, ignore_json: &str, imported_families: &
         .replace("%%MAXMSG%%",    &max_msg.to_string())
         .replace("%%HIDEMS%%",    &hide_ms.to_string())
         .replace("%%DURMS%%",     &dur_ms.to_string())
+        .replace("%%EXTRAS%%",    &extras_json)
         .replace("%%TYPE%%",      typ_safe)
         .replace("%%USER_CSS%%",  &active_css)
 }

@@ -1,4 +1,5 @@
 import { selectTab } from './tab-chrome.js';
+import { store } from './store.js';
 
 export const $ = id => document.getElementById(id);
 export const esc = s => (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
@@ -136,4 +137,30 @@ export function initDrag(container, onReorder){
       document.addEventListener('mouseup', onUp);
     });
   });
+}
+
+// ── Blocked words ─────────────────────────────────────────────────────────────
+// Text that came from a viewer (redeem input, song titles from YouTube) can be
+// repeated by your own account or shown on an overlay. Twitch's AutoMod does
+// not check what the broadcaster or a moderator says, so SPARK checks it here
+// against the list in Settings. A term ending in * also matches longer words
+// that start with it ("hate*" catches "haters").
+//
+// Returns the text with each match replaced by block characters, and whether
+// anything matched.
+export function maskBlocked(text){
+  const s = String(text == null ? '' : text);
+  const list = (store.settings && Array.isArray(store.settings.blockedWords)) ? store.settings.blockedWords : [];
+  if(!s || !list.length) return { text: s, hit: false };
+  let out = s, hit = false;
+  for(const raw of list){
+    const term = String(raw || '').trim();
+    if(!term) continue;
+    const wild = term.endsWith('*');
+    const core = (wild ? term.slice(0, -1) : term).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if(!core) continue;
+    const re = new RegExp('(^|[^\\p{L}\\p{N}])(' + core + (wild ? '[\\p{L}\\p{N}]*' : '') + ')(?=$|[^\\p{L}\\p{N}])', 'giu');
+    out = out.replace(re, (m, pre, word) => { hit = true; return pre + '\u2588'.repeat(Math.min(word.length, 8)); });
+  }
+  return { text: out, hit };
 }

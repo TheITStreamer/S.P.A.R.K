@@ -76,7 +76,7 @@ function styleBox(el, c){
   el.style.border = s.borderWidth ? `${s.borderWidth}px solid ${s.borderColor||'#3a315e'}` : 'none';
   el.style.boxShadow = s.glow ? `0 0 ${s.glowSize||14}px ${s.glowColor||s.borderColor||'#fff'}` : 'none';
   el.style.fontFamily = `'${s.font||'Segoe UI'}',sans-serif`;
-  el.style.color = s.textColor || '#ffffff';
+  el.style.color = (s.textColor && !/^var\(/.test(s.textColor)) ? s.textColor : '#ffffff';
   el.style.fontWeight = s.fontWeight || 600;
   el.style.fontSize = (s.fontSize||14)+'px';
   el.style.padding = (s.padding==null?14:s.padding)+'px';
@@ -104,7 +104,7 @@ function updateCounterBox(c){
   const numEl = el.querySelector('.cnt-num');
   if(numEl){
     const s = c.style||{};
-    numEl.style.color = s.valueColor || s.textColor || '#ffffff';
+    numEl.style.color = s.valueColor || ((s.textColor && !/^var\(/.test(s.textColor)) ? s.textColor : '#ffffff');
     numEl.style.fontSize = (s.valueFontSize||28)+'px';
     numEl.style.fontWeight = s.valueWeight||800;
     applyChangeAnim(numEl, c.id, c.value, s.animOnChange);

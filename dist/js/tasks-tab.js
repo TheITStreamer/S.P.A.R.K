@@ -2,13 +2,14 @@ import { store, toolBlocked } from './store.js';
 import { $, esc, flash, renderOverlayBar } from './utils.js';
 import { fontOptionsHtml } from './fonts.js';
 import { initPomodoro, renderPomodoroUI, pomoData, pomoTasksChanged } from './pomodoro.js';
+import { uiAlert, uiConfirm, uiPrompt, undoToast, toast } from './ui.js';
 
 const { invoke } = window.__TAURI__.core;
 
 function defaultBox(headerColor, posMode){
   return {
     bg:'#140e28', bgOpacity:88,
-    textColor:'var(--ink)', headerColor,
+    textColor:'#f5f1ff', headerColor,
     borderColor:'#ffffff', borderWidth:1,
     shape:'rounded', borderRadius:14,
     fontSize:15, headerSize:11,
@@ -374,7 +375,7 @@ function buildLeft(){
     <div id="taskListApp"></div>
   </div>`;
 
-  $('tkClearBtn').addEventListener('click',()=>{ if(confirm('Clear all tasks?')) clearAllTasks(); });
+  $('tkClearBtn').addEventListener('click',async()=>{ if(await uiConfirm('Clear all tasks?', { okText:'Clear', danger:true })) clearAllTasks(); });
   $('tkFadeEnabled').addEventListener('change',e=>{ cfg.completedFade=e.target.checked; persist(); });
   $('tkFadeSecs').addEventListener('change',e=>{ cfg.fadeSecs=Math.max(1,+e.target.value); persist(); });
   $('tkMaxViewer').addEventListener('change',e=>{ cfg.maxViewer=Math.max(0,+e.target.value); persist(); });
@@ -443,6 +444,9 @@ function attachChatListener(){
 export async function initTasks(){
   const d=store.tasks;
   if(d.cfg) deepMerge(cfg, d.cfg);
+  // Overlays cannot read the app's theme colours, so a colour saved as one
+  // (var(--...)) is replaced with the matching real colour.
+  [cfg.hostBox, cfg.viewerBox].forEach(b=>{ if(b && /^var\(/.test(String(b.textColor||''))) b.textColor='#f5f1ff'; });
   if(d.tasks) tasks=d.tasks;
   renumber(); // normalize any gaps in the saved numbering
 

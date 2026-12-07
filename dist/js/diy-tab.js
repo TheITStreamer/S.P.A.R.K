@@ -1,6 +1,8 @@
 import { store } from './store.js';
 import { $, esc, flash } from './utils.js';
 import { fontOptionsHtml } from './fonts.js';
+import { uiAlert, uiConfirm, uiPrompt, undoToast, toast } from './ui.js';
+import { FX_LIST } from './chat-defaults.js';
 
 const { invoke } = window.__TAURI__.core;
 
@@ -23,6 +25,52 @@ const rid = () => 'wgt_' + Math.random().toString(36).slice(2, 9);
 const fileName = (p) => String(p).split(/[\\/]/).pop();
 
 // Font list now shared app-wide — see fonts.js.
+
+// Explains the Chat extras hooks. Part of the chat widget's starting CSS, and
+// added to existing CSS by the "Add the extras guide" button.
+const EXTRAS_GUIDE_MARK = '/* ── Chat extras guide ──';
+const EXTRAS_GUIDE =
+`/* ── Chat extras guide ─────────────────────────────────────────────
+   Switch these on under "Chat extras" in the D.I.Y tab. Each one only
+   shows up while its switch is on, and SPARK gives it a starting look.
+   To change a look, take the comment marks off one of the example rules
+   at the bottom and edit it.
+
+   Replies          .msg-reply   (name: .msg-reply-name, text: .msg-reply-text)
+                    the whole message also gets .is-reply
+   First chat       .msg.first-chat   and its tag .first-chat-label
+   Twitch badges    .badge-twitch
+   Pronouns         .msg-pronoun
+   Big emotes       .emote.emote-big   (a message that is one emote)
+                    .emote.emote-giant (gigantified with Bits)
+   GIFs             .msg-gif   (the whole message also gets .has-gif)
+   Message effects  each is a class on .msg:
+                    .fx-caps         ALL CAPS
+                    .fx-interrobang  ends in a mix of ? and !
+                    .fx-manybang     ends in !!! (shake strength: --fxs)
+                    .fx-laugh        lol, lmao, haha, KEKW
+                    .fx-hype         gg, pog, lets go (sparkles: .fx-sparkles i)
+                    .fx-o7           o7
+                    .fx-f            F on its own
+                    .fx-bang         ends in !
+                    .fx-question     ends in ?
+                    .fx-quote        wrapped in "quotes"
+                    .fx-emoji        only emoji
+                    .fx-long         a very long message
+   ─────────────────────────────────────────────────────────────── */
+
+/* .msg-reply { color: #a79fc7; font-style: italic; } */
+/* .msg.first-chat .msg-text { outline-color: #5ce1ff; } */
+/* .first-chat-label { background: #5ce1ff; } */
+/* .msg-pronoun { background: #ffc83d; color: #141018; } */
+/* .badge-twitch { height: 1.4em; } */
+/* .emote.emote-big { height: 4em; } */
+/* .emote.emote-giant { height: 8em; } */
+/* .msg-gif { max-height: 200px; border-radius: 0; } */
+/* .msg.fx-caps .msg-text { color: #ff5d73; } */
+/* .msg.fx-laugh .msg-text { animation: none; }    stops one effect moving */
+/* .fx-sparkles i { color: #5ce1ff; } */
+`;
 
 // ── Built-in widget types + their starting CSS (users edit this) ────────────────
 const TYPES = {
@@ -51,7 +99,7 @@ const TYPES = {
 }
 .emote { height: 1.4em; vertical-align: middle; }  /* Twitch emotes */
 @keyframes msgin { from { opacity: 0; transform: translateY(12px); } }
-`,
+` + '\n' + EXTRAS_GUIDE,
   },
   hypetrain: {
     name: 'Hype Train',
@@ -396,8 +444,10 @@ function reloadPreview(id) {
   if (id) lastPreviewId = id;
   const frame = $('diyPreviewFrame');
   const urlBox = $('diyOverlayUrl');
-  if (!id) { if (frame) frame.src = 'about:blank'; if (urlBox) urlBox.value = ''; return; }
+  const copyBtn = $('diyCopyUrl');
+  if (!id) { if (frame) frame.src = 'about:blank'; if (urlBox) urlBox.value = ''; if (copyBtn) copyBtn.disabled = true; return; }
   if (urlBox) urlBox.value = widgetUrl(id);
+  if (copyBtn) copyBtn.disabled = false;
   if (frame) frame.src = widgetUrl(id) + '&demo=1&_=' + Date.now();
 }
 let refreshTimer = null;
@@ -501,7 +551,7 @@ function renderList(root) {
     + '</div></div>';
 
   if (!list.length) {
-    html += '<div class="card" style="color:var(--muted)">No widgets yet. Add a Chat or Alert widget above.</div>';
+    html += '<div class="card" style="color:var(--muted)">No widgets yet. Add a Chat, Alert or Hype train widget above.</div>';
   } else {
     list.forEach((w) => {
       html += ''
@@ -546,7 +596,12 @@ function renderList(root) {
   root.querySelectorAll('[data-del]').forEach((el) => el.addEventListener('click', (e) => {
     const id = e.target.dataset.del;
     const i = widgets().findIndex((x) => x.id === id);
-    if (i >= 0) { widgets().splice(i, 1); persist(); reloadPreview(null); render(); }
+    if (i < 0) return;
+    const removed = widgets().splice(i, 1)[0];
+    persist(); reloadPreview(null); render();
+    undoToast('Deleted widget "' + (removed.name || removed.type || 'widget') + '".', {
+      onUndo: () => { widgets().splice(Math.min(i, widgets().length), 0, removed); persist(); render(); },
+    });
   }));
 
   // Preview whatever you last had open, falling back to the first widget.
@@ -631,7 +686,7 @@ function renderEditor(root) {
     + '<textarea id="diyCss" spellcheck="false" style="width:100%;height:320px;margin-top:4px;font-family:ui-monospace,Consolas,monospace;font-size:.8rem;line-height:1.45;white-space:pre;tab-size:2">' + esc(w.css) + '</textarea>'
     + '<p style="font-size:.72rem;color:var(--muted);margin:8px 0 0">Style hooks: '
     + (w.type === 'chat'
-        ? '<code>#spark-chat</code>, <code>.msg</code>, <code>.msg-name</code>, <code>.msg-text</code>. Per chatter level: <code>.msg.role-broadcaster</code>, <code>.role-mod</code>, <code>.role-vip</code>, <code>.role-sub</code>, <code>.role-follower</code>, <code>.role-viewer</code>. In-chat events: <code>.chat-event</code>.'
+        ? '<code>#spark-chat</code>, <code>.msg</code>, <code>.msg-name</code>, <code>.msg-text</code>. Per chatter level: <code>.msg.role-broadcaster</code>, <code>.role-mod</code>, <code>.role-vip</code>, <code>.role-sub</code>, <code>.role-follower</code>, <code>.role-viewer</code>. In-chat events: <code>.chat-event</code>. Chat extras: see the guide in your CSS (or use the button above).'
         : '<code>#spark-alert</code>, <code>.alert.show</code>, <code>.alert-title</code>, <code>.alert-name</code> (subs add <code>.alert-sub</code>)')
     + '</p>'
     + (w.type === 'hypetrain'
@@ -699,6 +754,31 @@ function renderEditor(root) {
           + '<div style="height:6px"></div>'
         : '');
 
+  // Chat extras: everything is off until switched on for this widget.
+  const xs = (w.extras && typeof w.extras === 'object') ? w.extras : (w.extras = {});
+  const fxs = (xs.fx && typeof xs.fx === 'object') ? xs.fx : (xs.fx = {});
+  const xCheck = (k, label) => '<label class="checkrow" style="margin:6px 0"><input type="checkbox" data-x="' + k + '"' + (xs[k] ? ' checked' : '') + '> ' + label + '</label>';
+  const chatExtrasHtml = w.type !== 'chat' ? '' :
+      '<div style="border-top:1px dashed var(--line);margin:10px 0 4px;padding-top:8px;font-size:.78rem;color:var(--muted)">Chat extras</div>'
+    + '<div class="hint" style="margin:0 0 6px">Each one only shows up when switched on here. SPARK gives each a starting look'
+    + (mode === 'css' ? '. Your CSS can restyle them: the guide lists every class name.' : '. Switch to Custom CSS to restyle them.') + '</div>'
+    + xCheck('reply', 'Show "Replying to" above replies')
+    + xCheck('firstChat', 'Mark someone\'s first ever message in your channel')
+    + (xs.firstChat
+        ? '<input type="text" id="diyFirstLabel" value="' + esc(xs.firstChatLabel == null ? 'First chat!' : xs.firstChatLabel) + '" placeholder="Tag text (blank = no tag)" style="width:100%;font-size:.8rem;margin:0 0 6px">'
+        : '')
+    + xCheck('badges', 'Real Twitch badges')
+    + xCheck('pronouns', 'Pronouns (from pronouns.alejo.io)')
+    + xCheck('thirdParty', '7TV, BTTV and FFZ emotes')
+    + xCheck('bigEmotes', 'Big emote when a message is just one emote, giant when gigantified')
+    + xCheck('gifs', 'Show GIFs people post in chat')
+    + '<div style="font-size:.78rem;color:var(--muted);margin:10px 0 4px">Message effects. If a message matches more than one, the higher one wins.</div>'
+    + '<div style="display:flex;gap:6px;margin-bottom:4px">'
+    + '<button class="btn-sm" id="diyFxAllOn">All on</button><button class="btn-sm" id="diyFxAllOff">All off</button></div>'
+    + FX_LIST.map((x) => '<label class="checkrow" style="margin:4px 0;font-size:.8rem"><input type="checkbox" data-fx="' + x.k + '"' + (fxs[x.k] ? ' checked' : '') + '> ' + esc(x.l) + '</label>').join('')
+    + row('<label style="font-size:.8rem">Flash and sparkle colour</label><input type="color" id="diyFxColor" value="' + esc(xs.flashColor || '#ffd23f') + '" style="width:46px;height:26px;padding:0;border:none;background:none">')
+    + (mode === 'css' ? '<button class="btn-sm" id="diyExtrasGuide" style="margin:6px 0 10px">Add the extras guide to my CSS</button>' : '');
+
   root.innerHTML = ''
     + '<div class="card">'
     + '<div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">'
@@ -737,6 +817,7 @@ function renderEditor(root) {
     + '</div>'
     + alertTextHtml
     + chatBehaviourHtml
+    + chatExtrasHtml
     + '<div style="border-top:1px solid var(--line);padding-top:10px">'
     // The visual Designer builds CSS from chat/alert-shaped options and knows
     // nothing about a hype train, so offering it there would hand you chat
@@ -770,6 +851,39 @@ function renderEditor(root) {
     } catch (e) {}
   });
   $('diySoundClear')?.addEventListener('click', async () => { w.sound = ''; await persist(); pushObsRefresh(w.id); render(); });
+
+  // Chat extras. Pronouns and outside emotes are loaded by the Chat tab, so it
+  // is told when a widget starts or stops wanting them.
+  const extrasChanged = (rerender) => {
+    window.dispatchEvent(new CustomEvent('spark-diy-extras'));
+    saveAndPreview(w.id);
+    if (rerender) render();
+  };
+  root.querySelectorAll('[data-x]').forEach((el) => el.addEventListener('change', (e) => {
+    xs[e.target.dataset.x] = e.target.checked;
+    extrasChanged(e.target.dataset.x === 'firstChat');
+  }));
+  let labelTimer = null;
+  $('diyFirstLabel')?.addEventListener('input', (e) => {
+    xs.firstChatLabel = e.target.value;
+    clearTimeout(labelTimer);
+    labelTimer = setTimeout(() => extrasChanged(false), 500);
+  });
+  root.querySelectorAll('[data-fx]').forEach((el) => el.addEventListener('change', (e) => {
+    fxs[e.target.dataset.fx] = e.target.checked;
+    extrasChanged(false);
+  }));
+  const fxAll = (v) => { FX_LIST.forEach((x) => { fxs[x.k] = v; }); extrasChanged(true); };
+  $('diyFxAllOn')?.addEventListener('click', () => fxAll(true));
+  $('diyFxAllOff')?.addEventListener('click', () => fxAll(false));
+  $('diyFxColor')?.addEventListener('change', (e) => { xs.flashColor = e.target.value; extrasChanged(false); });
+  $('diyExtrasGuide')?.addEventListener('click', () => {
+    if (String(w.css || '').includes(EXTRAS_GUIDE_MARK)) { toast('The guide is already in your CSS. Scroll to the bottom of the CSS box.'); return; }
+    w.css = String(w.css || '').replace(/\s*$/, '') + '\n\n' + EXTRAS_GUIDE;
+    saveAndPreview(w.id);
+    render();
+    toast('Added the guide to the bottom of your CSS.', 'ok');
+  });
 
   // Mode toggle
   root.querySelectorAll('[data-mode]').forEach((el) => el.addEventListener('click', (e) => {
@@ -892,7 +1006,7 @@ function renderEditor(root) {
       const css = presetCssFor(w.type, name);
       if (css == null) return;
       if (String(css).trim() === String(w.css || '').trim()) return;  // already on it
-      if (cssIsCustom(w) && !confirm('Replace your CSS with the "' + name + '" look?\n\nYour current CSS will be lost.')) return;
+      if (cssIsCustom(w) && !(await uiConfirm('Replace your CSS with the "' + name + '" look?\n\nYour current CSS will be lost.', { okText:'Replace', danger:true }))) return;
       w.css = css;
       w.mode = 'css';
       await persist();

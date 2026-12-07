@@ -2,6 +2,7 @@ import { store, toolBlocked } from './store.js';
 import { $, esc, renderOverlayBar } from './utils.js';
 import { playSound as playAudioFile } from './audio.js';
 import { fontOptionsHtml } from './fonts.js';
+import { uiAlert, uiConfirm, uiPrompt, undoToast, toast } from './ui.js';
 
 const { invoke } = window.__TAURI__.core;
 const dialog = window.__TAURI__.dialog;
@@ -15,7 +16,7 @@ let configs = [];
 //   textColor, borderColor, font, sfx, pos, winner:{display,avatar}}
 let firstClaim = { rewardId:'', anyRedeem:false, display:'was first!',
   shape:'rounded', animation:'slide', entryDir:'bottom',
-  bgColor:'var(--panel)', textColor:'#ffffff', borderColor:'#ffc83d',
+  bgColor:'#262040', textColor:'#ffffff', borderColor:'#ffc83d',
   font:'Segoe UI', fontSize:15, width:320, height:0,
   sfx:null, pos:'top-right', winner:null,
   autoHide:false, hideSecs:30 };
@@ -104,6 +105,8 @@ function playSfx(path, force){
 // ── Twitch redeems ────────────────────────────────────────────────────────────
 window.addEventListener('spark-redeem', e=>{
   const d=e.detail;
+  // Simulated events leave saved counts alone unless asked to count.
+  if(d && d._test) return;
   const rewardId=d.reward_id;
   const targetsCheckin = (firstClaim.rewardId===rewardId) || configs.some(c=>c.anyRedeem||c.rewardId===rewardId);
   if(targetsCheckin && toolBlocked('checkins', d.user_name||'someone')) return;
@@ -123,11 +126,11 @@ function renderCountsForConfig(cfg){
       <button class="btn-sm btn-ghost" style="padding:2px 6px;font-size:.72rem" data-uid="${uid}" data-cfg="${cfg.id}">Edit</button>
     </div>`).join('')+`</div>`;
   el.querySelectorAll('button[data-uid]').forEach(btn=>{
-    btn.addEventListener('click',()=>{
+    btn.addEventListener('click',async()=>{
       const c=configs.find(x=>x.id===btn.dataset.cfg); if(!c||!c.counts) return;
       const uid=btn.dataset.uid;
       const cur=c.counts[uid]?.total||0;
-      const v=prompt(`Edit check-in count for ${c.counts[uid]?.display||uid}:`,cur);
+      const v=await uiPrompt(`Edit check-in count for ${c.counts[uid]?.display||uid}:`,cur);
       if(v===null) return;
       const n=parseInt(v);
       if(!isNaN(n)){ c.counts[uid].total=Math.max(0,n); renderCountsForConfig(c); persist(); }
@@ -221,7 +224,7 @@ function buildFirstSection(){
         <option value="pill" ${firstClaim.shape==='pill'?'selected':''}>Pill</option>
         <option value="square" ${firstClaim.shape==='square'?'selected':''}>Square</option>
       </select></div>
-      <div><label>BG</label><input id="ciFirstBg" type="color" value="${firstClaim.bgColor||'var(--panel)'}" style="width:50px;height:32px;border:none;background:none;cursor:pointer"></div>
+      <div><label>BG</label><input id="ciFirstBg" type="color" value="${firstClaim.bgColor||'#262040'}" style="width:50px;height:32px;border:none;background:none;cursor:pointer"></div>
       <div><label>Text</label><input id="ciFirstTextColor" type="color" value="${firstClaim.textColor||'#ffffff'}" style="width:50px;height:32px;border:none;background:none;cursor:pointer"></div>
       <div><label>Border/Ring</label><input id="ciFirstBorder" type="color" value="${firstClaim.borderColor||'#ffc83d'}" style="width:50px;height:32px;border:none;background:none;cursor:pointer"></div>
     </div>
@@ -257,7 +260,7 @@ function wireFirsEvents(){
     firstClaim.display = $('ciFirstText')?.value.trim()||'was first!';
     firstClaim.pos = $('ciFirstPos')?.value||'top-right';
     firstClaim.shape = $('ciFirstShape')?.value||'rounded';
-    firstClaim.bgColor = $('ciFirstBg')?.value||'var(--panel)';
+    firstClaim.bgColor = $('ciFirstBg')?.value||'#262040';
     firstClaim.textColor = $('ciFirstTextColor')?.value||'#ffffff';
     firstClaim.borderColor = $('ciFirstBorder')?.value||'#ffc83d';
     firstClaim.font = $('ciFirstFont')?.value||'Segoe UI';
@@ -352,7 +355,7 @@ function openEditor(cfg){
         +'</select></div>'
       +'</div>'
       +'<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:10px">'
-        +'<div><label>BG</label><input id="ciEdBg" type="color" value="'+(cfg.bgColor||'var(--panel)')+'" style="width:50px;height:32px;border:none;background:none;cursor:pointer"></div>'
+        +'<div><label>BG</label><input id="ciEdBg" type="color" value="'+(cfg.bgColor||'#262040')+'" style="width:50px;height:32px;border:none;background:none;cursor:pointer"></div>'
         +'<div><label>Text</label><input id="ciEdTxt" type="color" value="'+(cfg.textColor||'#ffffff')+'" style="width:50px;height:32px;border:none;background:none;cursor:pointer"></div>'
         +'<div><label>Border</label><input id="ciEdBorder" type="color" value="'+(cfg.borderColor||'#ffc83d')+'" style="width:50px;height:32px;border:none;background:none;cursor:pointer"></div>'
       +'</div>'
@@ -444,7 +447,7 @@ function buildLeft(){
       id:uid(), name, rewardId:'', anyRedeem:false,
       text:'{name} has checked in {count} times!',
       shape:'rounded', animation:'slide', entryDir:'bottom', pos:'bottom-right',
-      bgColor:'var(--panel)', textColor:'#ffffff', borderColor:'#ffc83d',
+      bgColor:'#262040', textColor:'#ffffff', borderColor:'#ffc83d',
       font:'Segoe UI', duration:5, sfx:null,
       width:320, height:90, counts:{},
     });

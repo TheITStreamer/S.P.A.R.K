@@ -1,5 +1,6 @@
 import { store, toolBlocked, liveSet } from './store.js';
-import { $, esc, renderOverlayBar, slog, slogDump, slogClear } from './utils.js';
+import { $, esc, renderOverlayBar, slog, slogDump, slogClear, maskBlocked } from './utils.js';
+import { uiAlert, uiConfirm, uiPrompt, undoToast, toast } from './ui.js';
 
 const { invoke } = window.__TAURI__.core;
 
@@ -96,8 +97,8 @@ function persist() {
 function formatChatMsg(template, vars) {
   return (template || '')
     .replace(/<<username>>/g,    vars.username    ?? '')
-    .replace(/<<song>>/g,        vars.song        ?? '')
-    .replace(/<<artist>>/g,      vars.artist      ?? '')
+    .replace(/<<song>>/g,        maskBlocked(vars.song   ?? '').text)
+    .replace(/<<artist>>/g,      maskBlocked(vars.artist ?? '').text)
     .replace(/<<time>>/g,        String(vars.time        ?? ''))
     .replace(/<<count>>/g,       String(vars.count       ?? ''))
     .replace(/<<max>>/g,         String(vars.max         ?? ''));
@@ -111,6 +112,9 @@ function sendChatMsg(template, vars) {
 
 // ── Connection ────────────────────────────────────────────────────────────────
 function setPearStatus(kind, msg) {
+  // Shared with the header status strip.
+  window.__spkPear = { kind, msg };
+  window.dispatchEvent(new CustomEvent('spark-pear-status', { detail: { kind, msg } }));
   const dot = $('srDot'), txt = $('srStatusText'); if (!dot || !txt) return;
   dot.className = 'dot' + (kind ? ' ' + kind : ''); txt.textContent = msg;
 }
@@ -321,6 +325,8 @@ function advanceQueue(vid) {
     wasQueueItem = true;
     currentRequester = queue[0].requester || '';
     lastAdvancedItem = queue[0];
+    // Recorded by the end-of-stream recap.
+    window.dispatchEvent(new CustomEvent('spark-song-played', { detail: { title: queue[0].title || '', artist: queue[0].author || '', requester: queue[0].requester || '' } }));
     queue.shift();
     if (lastInsertedId === vid) lastInsertedId = null;
     renderQueue();
@@ -337,6 +343,8 @@ function advanceQueue(vid) {
     slog('queue', 'REMAP matched q0 vid=' + queue[0].videoId + ' -> playing vid=' + vid + ' "' + (currentSong && currentSong.title || '') + '"');
     currentRequester = queue[0].requester || '';
     lastAdvancedItem = queue[0];
+    // Recorded by the end-of-stream recap.
+    window.dispatchEvent(new CustomEvent('spark-song-played', { detail: { title: queue[0].title || '', artist: queue[0].author || '', requester: queue[0].requester || '' } }));
     if (lastInsertedId === queue[0].videoId) lastInsertedId = null;
     queue.shift();
     renderQueue();
@@ -616,22 +624,13 @@ async function searchVideoId(query) {
     }
     slog('sr', 'pear search returned no match');
   } catch (e) { slog('sr', 'pear search failed: ' + (e && e.message)); }
-  // Fallback: public YouTube search APIs, tried in order — individual
-  // Piped/Invidious instances come and go, so don't depend on just one.
-  const FALLBACK_APIS = [
-    'https://pipedapi.kavin.rocks/search?filter=videos&q=',
-    'https://piped.video/api/search?filter=videos&q=',
-    'https://inv.nadeko.net/api/v1/search?type=video&q=',
-  ];
-  for (const base of FALLBACK_APIS) {
-    try {
-      const r = await fetch(base + encodeURIComponent(query), { signal: AbortSignal.timeout(4000) });
-      if (!r.ok) continue;
-      const str = JSON.stringify(await r.json());
-      const m = str.match(/"videoId"\s*:\s*"([a-zA-Z0-9_-]{11})"/) || str.match(/[?&]v=([a-zA-Z0-9_-]{11})/);
-      if (m) { slog('sr', 'search resolved via fallback API: ' + m[1]); return m[1]; }
-    } catch (e) {}
-  }
+  // Fallback: public YouTube search servers, asked from Rust (remote calls
+  // never go through the window). It tries several in turn and names the
+  // reason when none of them finds anything.
+  try {
+    const id = await invoke('sr_search_fallback', { query });
+    if (id) { slog('sr', 'search resolved via fallback: ' + id); return id; }
+  } catch (e) { slog('sr', 'fallback search failed: ' + e); }
   slog('sr', 'search FAILED (all sources) for: ' + query);
   return null;
 }
@@ -819,7 +818,7 @@ function updateSparkRewardUI() {
       } catch (e) { sparkStatus('Update failed: ' + e); }
     });
     $('srSparkRemove').addEventListener('click', async () => {
-      if (!confirm('Remove the SPARK reward from Twitch? Viewers will no longer see it.')) return;
+      if (!(await uiConfirm('Remove the SPARK reward from Twitch? Viewers will no longer see it.', { okText: 'Remove', danger: true }))) return;
       try {
         await invoke('twitch_delete_reward', { rewardId: cfg.sparkRewardId });
         if (cfg.rewardId === cfg.sparkRewardId) cfg.rewardId = '';
@@ -858,8 +857,8 @@ function pushQueueOverlay() {
   }
   const songs = queue.map(item => ({
     videoId:   item.videoId,
-    title:     item.title === 'Loading...' ? '' : (item.title || ''),
-    author:    item.author    || '',
+    title:     item.title === 'Loading...' ? '' : maskBlocked(item.title || '').text,
+    author:    maskBlocked(item.author || '').text,
     thumbnail: item.thumbnail || '',
     requester: item.requester || '',
   }));
@@ -884,8 +883,8 @@ function pushOverlayState() {
   invoke('nowplaying_overlay_event', {
     event: {
       type:      'nowplaying',
-      title:     song.title  || '',
-      author:    song.artist || '',
+      title:     maskBlocked(song.title  || '').text,
+      author:    maskBlocked(song.artist || '').text,
       album:     song.album  || '',
       thumbnail: thumb,
       videoId:   song.videoId || '',
@@ -913,10 +912,10 @@ function updateNowPlayingUI() {
   // Publish for the Commands tab's {song} / {songartist} / {songrequester} /
   // {queuelength} variables. Done here because this runs on every change of
   // what's playing, which is exactly when those values move.
-  liveSet('song',          (currentSong && currentSong.title)  || '');
-  liveSet('songArtist',    (currentSong && currentSong.artist) || '');
+  liveSet('song',          maskBlocked((currentSong && currentSong.title)  || '').text);
+  liveSet('songArtist',    maskBlocked((currentSong && currentSong.artist) || '').text);
   liveSet('songRequester', currentRequester || '');
-  liveSet('nextSong',      (queue[0] && queue[0].title) || '');
+  liveSet('nextSong',      maskBlocked((queue[0] && queue[0].title) || '').text);
   liveSet('queueLength',   queue.length);
 
   const el = $('srNowPlaying'); if (!el) return;
@@ -940,10 +939,11 @@ function updateNowPlayingUI() {
     + '<span id="srProgressTime">' + fmt(progress) + '</span><span>' + fmt(duration) + '</span>'
     + '</div></div>'
     + '<div class="row mt" style="justify-content:center;gap:10px">'
-    + '<button class="btn-sm btn-ghost" onclick="window.ytmCmd(\'previous\')">&#9198;</button>'
-    + '<button class="btn-sm" style="background:var(--accent);min-width:60px" onclick="window.ytmCmd(\'' + (isPlaying ? 'pause' : 'play') + '\')">' + (isPlaying ? '&#9208; Pause' : '&#9654; Play') + '</button>'
-    + '<button class="btn-sm btn-ghost" onclick="window.ytmCmd(\'next\')">&#9197;</button>'
+    + '<button class="btn-sm btn-ghost" data-pear="previous">&#9198;</button>'
+    + '<button class="btn-sm" style="background:var(--accent);min-width:60px" data-pear="' + (isPlaying ? 'pause' : 'play') + '">' + (isPlaying ? '&#9208; Pause' : '&#9654; Play') + '</button>'
+    + '<button class="btn-sm btn-ghost" data-pear="next">&#9197;</button>'
     + '</div>';
+  el.querySelectorAll('[data-pear]').forEach(b => b.addEventListener('click', () => sendPearCmd(b.dataset.pear)));
 }
 
 function updateProgressBar(progress, duration) {
@@ -1122,17 +1122,12 @@ function buildLeft() {
   +   '<h2>Manual Request</h2>'
   +   '<div class="hint">Queue a song without a redeem.</div>'
   +   '<div class="row mt"><input type="text" id="srManualUrl" placeholder="YouTube URL or video ID" style="flex:1"><button class="btn-sm btn-gold" id="srManualAdd">Queue</button></div>'
-  +   '<button class="btn-sm btn-ghost full mt" id="srClearQueue">Clear entire queue</button>'
   + '</div>'
   + '<div class="card">'
   +   '<h2>Diagnostics</h2>'
   +   '<div class="hint">Debug log for song requests. Kept in memory + saved every few seconds, survives an app restart.</div>'
   +   '<div class="row mt"><button class="btn-sm btn-gold" id="srCopyLogs">Copy Logs</button><button class="btn-sm btn-ghost" id="srClearLogs">Clear Logs</button></div>'
   +   '<textarea id="srLogBox" readonly style="display:none;width:100%;height:180px;margin-top:8px;font-size:.68rem;font-family:monospace;background:rgba(0,0,0,.35);color:#cfc8f0;border:1px solid var(--line);border-radius:8px;padding:8px;resize:vertical"></textarea>'
-  + '</div>'
-  + '<div class="card" style="margin-bottom:60px">'
-  +   '<h2>Queue</h2>'
-  +   '<div id="srQueue"><div class="hint">Queue is empty.</div></div>'
   + '</div>';
 
   $('srConnectBtn').addEventListener('click', async () => {
@@ -1198,13 +1193,25 @@ function buildLeft() {
   $('srManualUrl').addEventListener('keydown', e => {
     if (e.key === 'Enter') { const url = $('srManualUrl').value.trim(); if (url) { requestSong(url, 'Host', null, true); $('srManualUrl').value = ''; } }
   });
-  $('srClearQueue').addEventListener('click', async () => {
-    if (confirm('Clear the entire queue?')) {
-      // Refund every redeemed request that never got played
-      queue.forEach(q => refundRedemption(q.redemptionId, 'queue cleared'));
-      queue = []; lastInsertedId = null; renderQueue(); persist();
-      try { await pearDelete('/queue'); } catch (e) {}
-    }
+  $('srClearQueue').addEventListener('click', () => {
+    if (!queue.length) return;
+    // Cleared at once; the parts that cannot be taken back (refunds, clearing
+    // Pear's own queue) wait until the Undo window has passed.
+    const cleared = queue.slice();
+    const prevInserted = lastInsertedId;
+    queue = []; lastInsertedId = null; renderQueue(); persist();
+    undoToast('Cleared ' + cleared.length + ' song' + (cleared.length === 1 ? '' : 's') + ' from the queue.', {
+      onUndo: () => {
+        queue = cleared.concat(queue);
+        lastInsertedId = prevInserted;
+        renderQueue(); persist();
+      },
+      onCommit: async () => {
+        // Refund every redeemed request that never got played
+        cleared.forEach(q => refundRedemption(q.redemptionId, 'queue cleared'));
+        try { await pearDelete('/queue'); } catch (e) {}
+      },
+    });
   });
 
   $('srCopyLogs').addEventListener('click', () => {
@@ -1239,6 +1246,15 @@ function buildRight() {
     + '<div id="srNowPlaying" style="width:100%;max-width:420px;background:rgba(0,0,0,.3);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px">'
     + '<div style="color:var(--muted);text-align:center;padding:20px">Nothing playing</div></div>';
   if (overlayBar) el.insertBefore(np, overlayBar); else el.appendChild(np);
+
+  // Queue fills the space under Now Playing, scrolls on its own, and stops
+  // above the overlay URL bar pinned to the bottom of the column.
+  const qc = document.createElement('div');
+  qc.className = 'card';
+  qc.style.cssText = 'width:100%;max-width:640px;flex:1 1 auto;min-height:0;display:flex;flex-direction:column;margin-bottom:44px';
+  qc.innerHTML = '<h2>Queue<button class="btn-sm btn-ghost" id="srClearQueue" style="margin-left:auto">Clear entire queue</button></h2>'
+    + '<div id="srQueue" style="flex:1 1 auto;min-height:0;overflow-y:auto;padding-right:4px"><div class="hint">Queue is empty.</div></div>';
+  if (overlayBar) el.insertBefore(qc, overlayBar); else el.appendChild(qc);
 }
 
 export function initSongRequest() {
@@ -1251,8 +1267,10 @@ export function initSongRequest() {
   if (d.cooldowns && typeof d.cooldowns === 'object') srCooldowns = d.cooldowns;
   slog('boot', 'songrequest init qlen=' + queue.length + ' reward=' + (cfg.rewardId || 'none') + ' anyRedeem=' + cfg.anyRedeem + ' allowCmd=' + cfg.allowSrCommand + ' who=' + cfg.srCmdWho);
 
-  buildLeft();
+  // buildRight runs first: buildLeft wires up the Clear queue button,
+  // which lives in the right column.
   buildRight();
+  buildLeft();
   renderQueue();
   if (store.twitch.connected) loadRewards();
   window.addEventListener('spark-twitch-status', e => { if (e.detail?.connected) loadRewards(); });

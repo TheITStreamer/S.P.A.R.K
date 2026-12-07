@@ -109,7 +109,7 @@ function render(){
   const label = r.phase==='await' ? `NEXT: ${PHASE_LABEL[r.next]||''}` : (PHASE_LABEL[r.phase]||'READY');
 
   panel.style.background=th.bg||'#17171c';
-  panel.style.color=th.text||'#fff';
+  panel.style.color=(th.text && !/^var\(/.test(th.text)) ? th.text : '#fff';
   panel.style.border=`2px solid ${th.border||'#333'}`;
   panel.style.borderRadius=(th.radius!=null?th.radius:14)+'px';
   panel.style.padding='18px 26px';

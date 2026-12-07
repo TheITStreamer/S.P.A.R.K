@@ -28,6 +28,11 @@ pub struct AppData {
     #[serde(default)] pub commands: Value,
     #[serde(default)] pub broadcast: Value,
     #[serde(default)] pub settings: Value,
+    // Quotes, stream recaps and the slide-out notepad are channel-wide, not
+    // part of any profile, so a profile switch leaves them as they are.
+    #[serde(default)] pub quotes:   Value,
+    #[serde(default)] pub recaps:   Value,
+    #[serde(default)] pub notes:    Value,
     // Tokens never touch spark-data.json at all — see the token_store module.
     // `skip` means serde neither reads nor writes this field, so an in-memory
     // default (Value::Null) is what a freshly-deserialized struct starts
@@ -61,7 +66,27 @@ pub struct Shared {
     pub data_path: Mutex<std::path::PathBuf>,
     // Overlay event bus (all tools write here; overlay long-polls)
     pub overlay_seq:    AtomicU64,
-    pub overlay_events: Mutex<VecDeque<(u64, String)>>,
+    // (event id, tool name, JSON payload). The tool name sits beside the
+    // payload so /events can filter without parsing every stored event.
+    pub overlay_events: Mutex<VecDeque<(u64, String, String)>>,
+    // Changes on every launch. /events sends it so an overlay that outlived a
+    // SPARK restart can tell its event numbers belong to the previous run and
+    // start over, instead of waiting for numbers that will not come again.
+    pub boot_id: u64,
+    // Overlay connections currently waiting on /events. Each open overlay
+    // keeps one long-poll in flight, so this is the number of live overlays.
+    pub overlay_clients: AtomicU64,
+    // Set by every save_* command. A background thread writes the file at
+    // most twice a second, so a save never does disk work on the window's
+    // thread (Tauri runs non-async commands on the main thread).
+    pub data_dirty: AtomicBool,
+    // EventSub subscriptions that failed on the last connect ("Bits: ...").
+    pub eventsub_warnings: Mutex<Vec<String>>,
+    // {connected, error} for the chat reader, shown in the header strip.
+    pub chat_status: Mutex<Value>,
+    // A one-off message for the user found at boot (a damaged data file that
+    // was replaced by a backup). Handed to the frontend once, then cleared.
+    pub startup_notice: Mutex<Option<String>>,
     // Wakes long-polling overlay connections the instant an event is pushed.
     // Waiters wait on overlay_events' own lock (see overlay.rs) rather than a
     // separate one, specifically so the check-for-events and the wait are
@@ -106,6 +131,9 @@ pub struct Shared {
     pub overlay_checkins: Mutex<String>,
     pub overlay_srqueue:  Mutex<String>,
     pub overlay_chat:     Mutex<String>,
+    // Last chat style config and emote/badge data, kept so the chat
+    // snapshot can be rebuilt whenever either one changes.
+    pub chat_parts:       Mutex<(Value, Value)>,
     pub overlay_counters: Mutex<String>,
     pub overlay_credits:  Mutex<String>,
     // Per-tool master visibility (true = show on master)
@@ -135,14 +163,17 @@ pub struct Shared {
 
 impl Shared {
     pub fn push_overlay_event(&self, tool: &str, payload: Value) {
-        let id = self.overlay_seq.fetch_add(1, Ordering::SeqCst) + 1;
-        let mut v = payload;
-        v["_tool"] = json!(tool);
-        v["_id"]   = json!(id);
-        let s = v.to_string();
         {
+            // The id is taken while holding the queue lock, so ids always enter
+            // the queue in increasing order. Two pushers taking ids first and
+            // locking second could insert 6 before 5, and an overlay that had
+            // already moved past 6 would never see 5.
             let mut q = self.overlay_events.lock().unwrap();
-            q.push_back((id, s));
+            let id = self.overlay_seq.fetch_add(1, Ordering::SeqCst) + 1;
+            let mut v = payload;
+            v["_tool"] = json!(tool);
+            v["_id"]   = json!(id);
+            q.push_back((id, tool.to_string(), v.to_string()));
             while q.len() > 500 { q.pop_front(); }
         }
         self.overlay_wake.notify_all();
@@ -464,12 +495,66 @@ fn delete_font(app: tauri::AppHandle, file: String) -> Result<(), String> {
     Ok(())
 }
 
+// ── Shared HTTP client ────────────────────────────────────────────────────────
+// One client for every Twitch and web call. It keeps connections open between
+// calls, so a chat send or API call does not redo the secure handshake each
+// time. It sends a named User-Agent, which some services require.
+pub fn http() -> &'static reqwest::blocking::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::blocking::Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::blocking::Client::builder()
+            .user_agent(format!("SPARK/{}", env!("CARGO_PKG_VERSION")))
+            .timeout(std::time::Duration::from_secs(20))
+            .build()
+            .unwrap_or_else(|_| reqwest::blocking::Client::new())
+    })
+}
+
 // ── Generic persist helper called by every tool ───────────────────────────────
 
 fn do_save(shared: &Shared) {
+    shared.data_dirty.store(true, Ordering::SeqCst);
+}
+
+// Writes the current data if anything changed since the last write.
+//
+// The bytes are produced while holding the data lock, and SAVE_LOCK is taken
+// before the data lock is let go. Every other writer (token saves, restore)
+// writes while holding the data lock, so whichever took the data lock last is
+// always the one whose bytes land last: an older copy can never overwrite a
+// newer one.
+pub fn flush_data(shared: &Shared) {
+    if !shared.data_dirty.swap(false, Ordering::SeqCst) { return; }
     let path = shared.data_path.lock().unwrap().clone();
-    let data = shared.data.lock().unwrap().clone();
-    save_to_disk(&path, &data);
+    let d = shared.data.lock().unwrap();
+    let bytes = match serde_json::to_vec(&*d) { Ok(b) => b, Err(_) => return };
+    let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    drop(d);
+    if let Some(p) = path.parent() { let _ = std::fs::create_dir_all(p); }
+    let tmp = path.with_extension("json.tmp");
+    if std::fs::write(&tmp, &bytes).is_ok() { let _ = std::fs::rename(&tmp, &path); }
+}
+
+pub fn start_data_writer(app: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            flush_data(&app.state::<Shared>());
+        }
+    });
+}
+
+// Delivered once: the frontend shows it as a banner, then it is gone.
+#[tauri::command]
+fn take_startup_notice(shared: State<Shared>) -> Option<String> {
+    shared.startup_notice.lock().unwrap().take()
+}
+
+// Number of OBS overlays currently connected (each keeps one /events request
+// open). Shown in the header's status strip.
+#[tauri::command]
+fn overlay_client_count(shared: State<Shared>) -> u64 {
+    shared.overlay_clients.load(Ordering::SeqCst)
 }
 
 // ── Tauri commands ─────────────────────────────────────────────────────────────
@@ -497,7 +582,15 @@ fn load_all_data(shared: State<Shared>) -> Value {
         "commands": d.commands,
         "broadcast": d.broadcast,
         "settings": d.settings,
-        "twitch_tokens": d.twitch_tokens,
+        "quotes":   d.quotes,
+        "recaps":   d.recaps,
+        "notes":    d.notes,
+        // Never the tokens themselves: the window only needs to know whether
+        // an account is saved and which Client ID it used.
+        "twitch_tokens": {
+            "connected": d.twitch_tokens.get("access_token").and_then(|x| x.as_str()).map_or(false, |s| !s.is_empty()),
+            "client_id": d.twitch_tokens.get("client_id").cloned().unwrap_or(Value::Null),
+        },
     })
 }
 
@@ -508,20 +601,11 @@ fn set_tool_visibility(shared: State<Shared>, tool: String, visible: bool) {
     // Store so the master snapshot includes current visibility on first connect.
     shared.tool_visibility.lock().unwrap().insert(tool.clone(), visible);
     // Also push as an event so already-connected masters update live.
-    let id = shared.overlay_seq.fetch_add(1, Ordering::SeqCst) + 1;
-    let payload = json!({
-        "_tool": "master",
-        "_id": id,
+    shared.push_overlay_event("master", json!({
         "type": "visibility",
         "tool": tool,
         "visible": visible,
-    }).to_string();
-    {
-        let mut q = shared.overlay_events.lock().unwrap();
-        q.push_back((id, payload));
-        while q.len() > 500 { q.pop_front(); }
-    }
-    shared.overlay_wake.notify_all();
+    }));
 }
 
 // Master overlay editor accent colour — stored for the snapshot and pushed
@@ -529,17 +613,9 @@ fn set_tool_visibility(shared: State<Shared>, tool: String, visible: bool) {
 #[tauri::command]
 fn set_master_border(shared: State<Shared>, color: String) {
     *shared.master_border.lock().unwrap() = color.clone();
-    let id = shared.overlay_seq.fetch_add(1, Ordering::SeqCst) + 1;
-    let payload = json!({
-        "_tool": "master", "_id": id,
+    shared.push_overlay_event("master", json!({
         "type": "master-style", "borderColor": color,
-    }).to_string();
-    {
-        let mut q = shared.overlay_events.lock().unwrap();
-        q.push_back((id, payload));
-        while q.len() > 500 { q.pop_front(); }
-    }
-    shared.overlay_wake.notify_all();
+    }));
 }
 
 // ── Wheel commands ────────────────────────────────────────────────────────────
@@ -659,9 +735,23 @@ fn save_chat(shared: State<Shared>, data: Value) {
 // and also broadcast live so an already-open overlay updates in real time.
 #[tauri::command]
 fn chat_overlay_settings(shared: State<Shared>, cfg: Value) {
-    let s = json!({"type":"settings","cfg":cfg}).to_string();
-    *shared.overlay_chat.lock().unwrap() = s;
+    shared.chat_parts.lock().unwrap().0 = cfg.clone();
+    rebuild_chat_snapshot(&shared);
     shared.push_overlay_event("chat", json!({"type":"settings","cfg":cfg}));
+}
+
+fn rebuild_chat_snapshot(shared: &Shared) {
+    let (cfg, assets) = shared.chat_parts.lock().unwrap().clone();
+    *shared.overlay_chat.lock().unwrap() = json!({"type":"settings","cfg":cfg,"assets":assets}).to_string();
+}
+
+// 7TV / BTTV / FFZ emotes and Twitch badge images. Kept in the snapshot so an
+// overlay opened later still gets them, and pushed live to open overlays.
+#[tauri::command]
+fn chat_overlay_assets(shared: State<Shared>, assets: Value) {
+    shared.chat_parts.lock().unwrap().1 = assets.clone();
+    rebuild_chat_snapshot(&shared);
+    shared.push_overlay_event("chat", json!({"type":"assets","assets":assets}));
 }
 
 // One live chat message, already tagged with its role by the frontend.
@@ -728,6 +818,27 @@ fn commands_overlay_event(shared: State<Shared>, event: Value) {
 #[tauri::command]
 fn save_broadcast(shared: State<Shared>, data: Value) {
     shared.data.lock().unwrap().broadcast = data;
+    do_save(&shared);
+}
+
+// Quotes tab: { list, nextNum, cfg }.
+#[tauri::command]
+fn save_quotes(shared: State<Shared>, data: Value) {
+    shared.data.lock().unwrap().quotes = data;
+    do_save(&shared);
+}
+
+// End-of-stream recaps: { cfg, current, history }.
+#[tauri::command]
+fn save_recaps(shared: State<Shared>, data: Value) {
+    shared.data.lock().unwrap().recaps = data;
+    do_save(&shared);
+}
+
+// Slide-out notepad: { text, open }.
+#[tauri::command]
+fn save_notes(shared: State<Shared>, data: Value) {
+    shared.data.lock().unwrap().notes = data;
     do_save(&shared);
 }
 
@@ -825,10 +936,46 @@ pub fn run() {
             // Boot backup: parse first, rotate only on success, then reuse the
             // parsed data (no second read). A corrupt file skips the rotation
             // so the last known-good backups survive for manual recovery.
-            let parsed = std::fs::read(&data_path).ok()
-                .and_then(|b| serde_json::from_slice::<AppData>(&b).ok());
+            let raw = std::fs::read(&data_path).ok();
+            let parsed = raw.as_ref().and_then(|b| serde_json::from_slice::<AppData>(b).ok());
             if parsed.is_some() { rotate_backups(&data_path); }
-            let mut data = parsed.unwrap_or_default();
+            let mut startup_notice: Option<String> = None;
+            let mut data = match parsed {
+                Some(d) => d,
+                // The file exists but does not load. Starting empty would let
+                // the first save overwrite it, so load the newest backup that
+                // does parse, keep the damaged file aside, and tell the user.
+                None if raw.is_some() => {
+                    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs()).unwrap_or(0);
+                    let kept = data_path.with_file_name(format!("spark-data.damaged-{}.json", stamp));
+                    let _ = std::fs::copy(&data_path, &kept);
+                    let mut found: Option<(u32, AppData)> = None;
+                    for n in 1..=3u32 {
+                        let b = data_path.with_file_name(format!("spark-data.backup-{}.json", n));
+                        if let Some(d) = std::fs::read(&b).ok().and_then(|x| serde_json::from_slice::<AppData>(&x).ok()) {
+                            found = Some((n, d));
+                            break;
+                        }
+                    }
+                    match found {
+                        Some((n, d)) => {
+                            save_to_disk(&data_path, &d);
+                            startup_notice = Some(format!(
+                                "Your SPARK data file was damaged, so SPARK loaded your most recent automatic backup (backup {}). Changes made after that backup may be missing. The damaged file was kept as {}.",
+                                n, kept.file_name().and_then(|x| x.to_str()).unwrap_or("")));
+                            d
+                        }
+                        None => {
+                            startup_notice = Some(format!(
+                                "Your SPARK data file was damaged and no working backup was found, so SPARK started empty. The damaged file was kept as {}. Settings > Restore can load an exported backup.",
+                                kept.file_name().and_then(|x| x.to_str()).unwrap_or("")));
+                            AppData::default()
+                        }
+                    }
+                }
+                None => AppData::default(),
+            };
 
             // Follower cache: read its own file, then absorb anything left in
             // the old settings.followerCache from a version before the split.
@@ -908,6 +1055,13 @@ pub fn run() {
                 data_path: Mutex::new(data_path),
                 overlay_seq:    AtomicU64::new(0),
                 overlay_events: Mutex::new(VecDeque::new()),
+                boot_id: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64).unwrap_or(1),
+                overlay_clients: AtomicU64::new(0),
+                data_dirty:      AtomicBool::new(false),
+                eventsub_warnings: Mutex::new(vec![]),
+                chat_status:     Mutex::new(json!({"connected": false, "error": ""})),
+                startup_notice:  Mutex::new(startup_notice),
                 overlay_wake:      Condvar::new(),
                 follower_cache: Mutex::new(follower),
                 follower_dirty: AtomicBool::new(false),
@@ -925,6 +1079,7 @@ pub fn run() {
                 overlay_checkins: Mutex::new("{}".into()),
                 overlay_srqueue:  Mutex::new("{}".into()),
                 overlay_chat:     Mutex::new("{}".into()),
+                chat_parts:       Mutex::new((json!({}), json!({}))),
                 overlay_counters: Mutex::new("[]".into()),
                 overlay_credits:  Mutex::new("{}".into()),
                 tool_visibility:  Mutex::new(std::collections::HashMap::new()),
@@ -945,6 +1100,8 @@ pub fn run() {
             // Same rule: writes the follower cache on a timer, so it must see a
             // managed Shared.
             start_follower_flusher(app.handle().clone());
+            // Writes spark-data.json in the background; see do_save.
+            start_data_writer(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -964,17 +1121,19 @@ pub fn run() {
             save_songrequest,
             srqueue_overlay_event,
             nowplaying_overlay_event,
-            save_chat, chat_overlay_settings, chat_overlay_message, chat_overlay_alert, chat_overlay_emotes,
+            save_chat, chat_overlay_settings, chat_overlay_message, chat_overlay_alert, chat_overlay_emotes, chat_overlay_assets,
             save_counters, counters_overlay_update,
             save_credits, credits_overlay_settings, credits_overlay_play,
             save_diy, diy_overlay_refresh,
             save_commands, commands_overlay_event,
             save_broadcast,
+            save_quotes, save_recaps, save_notes,
             save_app_settings,
             follower_cache_all, note_follower,
             save_profile_data, load_profile_data, delete_profile_data,
             import_font, list_fonts, delete_font,
             backup_data, restore_data,
+            take_startup_notice, overlay_client_count,
             overlay_url,
             twitch::twitch_start_device_auth,
             twitch::twitch_poll_device_auth,
@@ -993,6 +1152,7 @@ pub fn run() {
             twitch::twitch_get_follower_count,
             twitch::twitch_get_channel_emotes,
             twitch::twitch_get_global_emotes,
+            twitch::twitch_chat_assets, twitch::chat_pronoun,
             twitch::twitch_get_user_info,
             twitch::twitch_send_chat_message,
             twitch::twitch_send_chat_as,
@@ -1033,9 +1193,19 @@ pub fn run() {
             twitch::twitch_snooze_ad,
             twitch::twitch_get_chat_settings,
             twitch::twitch_set_chat_mode,
+            twitch::twitch_eventsub_warnings,
+            twitch::twitch_chat_status,
+            twitch::sr_search_fallback,
         ])
-        .run(tauri::generate_context!())
-        .expect("error running SPARK");
+        .build(tauri::generate_context!())
+        .expect("error running SPARK")
+        .run(|app, event| {
+            // Last write on the way out, so a change made in the final half
+            // second before closing is not lost.
+            if let tauri::RunEvent::Exit = event {
+                flush_data(&app.state::<Shared>());
+            }
+        });
 }
 
 // ── Check-in commands ─────────────────────────────────────────────────────────
@@ -1098,7 +1268,11 @@ fn backup_data(shared: State<Shared>) -> Result<Value, String> {
         "credits":  d.credits,
         "diy":      d.diy,
         "commands": d.commands,
+        "broadcast": d.broadcast,
         "settings": d.settings,
+        "quotes":   d.quotes,
+        "recaps":   d.recaps,
+        "notes":    d.notes,
         // { profileId: snapshot }. Absent in backups taken before the split —
         // those carried the snapshots inside settings.profiles[].data instead,
         // and restore_data still understands that shape.
@@ -1117,6 +1291,9 @@ fn restore_data(shared: State<Shared>, data: Value) -> Result<(), String> {
     // before the restore overwrites it, so a bad import is one rename away
     // from undone.
     {
+        // Bring the file up to date first, so the safety copy taken next is
+        // the setup as it is right now, not as of the last background write.
+        flush_data(&shared);
         let p = shared.data_path.lock().unwrap().clone();
         rotate_backups(&p);
     }
@@ -1137,6 +1314,9 @@ fn restore_data(shared: State<Shared>, data: Value) -> Result<(), String> {
         if let Some(v) = data.get("commands") { d.commands = v.clone(); }
         if let Some(v) = data.get("broadcast") { d.broadcast = v.clone(); }
         if let Some(v) = data.get("settings") { d.settings = v.clone(); }
+        if let Some(v) = data.get("quotes")   { d.quotes   = v.clone(); }
+        if let Some(v) = data.get("recaps")   { d.recaps   = v.clone(); }
+        if let Some(v) = data.get("notes")    { d.notes    = v.clone(); }
         path = shared.data_path.lock().unwrap().clone();
         save_to_disk(&path, &d);
     }

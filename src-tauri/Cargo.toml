@@ -1,6 +1,6 @@
 [package]
 name = "spark"
-version = "0.9.4"
+version = "0.9.5"
 description = "S.P.A.R.K. - Streaming Panel for Alerts, Redeems and Key tools"
 authors = ["SPARK"]
 edition = "2021"
@@ -13,7 +13,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["protocol-asset"] }
+tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-fs = "2"

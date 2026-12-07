@@ -19,30 +19,70 @@ html,body{width:100%;height:100%;background:transparent;overflow:hidden}
 #chatWrap.dir-up #chatList{flex-direction:column}
 #chatWrap.dir-down{justify-content:flex-start}
 #chatWrap.dir-down #chatList{flex-direction:column-reverse}
+/* Sideways: one row along the bottom. "left" adds new messages on the right
+   and pushes older ones off the left edge; "right" is the mirror image. */
+#chatWrap.dir-left,#chatWrap.dir-right{justify-content:flex-end}
+#chatWrap.dir-left #chatList,#chatWrap.dir-right #chatList{flex-wrap:nowrap;justify-content:flex-end;align-items:flex-end!important;width:100%!important}
+#chatWrap.dir-left #chatList{flex-direction:row}
+#chatWrap.dir-right #chatList{flex-direction:row-reverse}
+#chatWrap.dir-left .chat-msg,#chatWrap.dir-right .chat-msg{flex-shrink:0}
 
 .chat-msg{
   display:inline-flex;align-items:baseline;flex-wrap:wrap;gap:.35em;
-  max-width:100%;word-break:break-word;line-height:1.35;
+  max-width:100%;word-break:break-word;line-height:1.35;position:relative;
 }
+.chat-msg.full{width:100%}
+.chat-msg.big-only{align-items:center}
 .chat-msg.shape-rounded{border-radius:10px}
-/* Pill radius is set inline per-message (capped relative to font size) — a
-   flat 999px degenerates into a lens/oval on wrapped multi-line messages. */
 .chat-msg.shape-pill{border-radius:24px}
 .chat-msg.shape-square{border-radius:3px}
-.chat-msg.shape-speech{border-radius:14px;position:relative}
-.chat-msg.shape-speech.tail-left::after{
-  content:'';position:absolute;left:14px;bottom:-7px;border-width:8px 8px 0 0;
-  border-style:solid;border-color:var(--tailclr,transparent) transparent transparent transparent;
-}
+.chat-msg.shape-speech{border-radius:14px}
 .chat-msg.shape-hex{clip-path:polygon(3.5% 0,96.5% 0,100% 50%,96.5% 100%,3.5% 100%,0 50%)}
 .chat-msg.shape-none{background:transparent!important;border:none!important;box-shadow:none!important;padding:2px 4px!important}
 
+/* Speech-bubble tail: a small triangle in the bubble's own colour. */
+.chat-msg[class*="tail-"]::after{content:'';position:absolute;width:0;height:0;border:8px solid transparent}
+.chat-msg.tail-bottom-left::after,.chat-msg.tail-bottom-center::after,.chat-msg.tail-bottom-right::after{bottom:-15px;border-top-color:var(--tailclr,transparent)}
+.chat-msg.tail-top-left::after,.chat-msg.tail-top-center::after,.chat-msg.tail-top-right::after{top:-15px;border-bottom-color:var(--tailclr,transparent)}
+.chat-msg.tail-bottom-left::after,.chat-msg.tail-top-left::after{left:14px}
+.chat-msg.tail-bottom-center::after,.chat-msg.tail-top-center::after{left:calc(50% - 8px)}
+.chat-msg.tail-bottom-right::after,.chat-msg.tail-top-right::after{right:14px}
+.chat-msg.tail-left::after{left:-15px;top:calc(50% - 8px);border-right-color:var(--tailclr,transparent)}
+.chat-msg.tail-right::after{right:-15px;top:calc(50% - 8px);border-left-color:var(--tailclr,transparent)}
+
+.chat-reply{flex-basis:100%;max-width:100%;font-size:.78em;font-weight:600;font-style:normal;line-height:1.3;
+  padding:2px 8px;border-radius:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.95}
+.chat-first{font-size:.72em;font-weight:800;padding:1px 7px;border-radius:999px;color:#141018;white-space:nowrap;align-self:center}
 .chat-badge{flex-shrink:0}
-.chat-badge-img{height:1.25em;width:auto;max-width:2.5em;object-fit:contain;vertical-align:middle}
-.chat-user{font-weight:800;white-space:nowrap}
+.chat-badge-img{height:1.25em;width:auto;max-width:2.5em;object-fit:contain;vertical-align:middle;align-self:center}
+.chat-user{white-space:nowrap}
+.chat-pron{font-size:.72em;font-weight:700;padding:1px 6px;border-radius:5px;white-space:nowrap;align-self:center}
 .chat-colon{opacity:.75}
 .chat-text{white-space:pre-wrap}
 .chat-emote{height:1.5em;vertical-align:middle;display:inline-block}
+.chat-emote.big{height:var(--bigsize,56px)}
+.chat-emote.giant{height:var(--giantsize,112px)}
+.chat-msg.has-gif .chat-text{flex-basis:100%}
+.chat-gif{display:block;max-height:var(--gifsize,140px);max-width:100%;border-radius:8px;margin:4px 0}
+/* A zero-width emote is drawn on top of the emote before it. */
+.emote-stack{display:inline-grid;vertical-align:middle}
+.emote-stack>img{grid-area:1/1;justify-self:center;align-self:center}
+.chat-text.caps{display:inline-block;font-size:1.25em;font-weight:900;animation:capsShake .3s linear infinite}
+
+/* Message effects. Each plays on the message text once the box has arrived (--fxd). */
+.chat-text[class*="fx-"]{display:inline-block}
+.chat-text.fx-bang{animation:fxPop .45s cubic-bezier(.3,1.6,.5,1) var(--fxd,.45s) 1 both}
+.chat-text.fx-question{transform-origin:50% 90%;animation:fxTilt 1.6s ease-in-out var(--fxd,.45s) 1 both}
+.chat-text.fx-interrobang{animation:fxJolt .55s ease-out var(--fxd,.45s) 2 both}
+.chat-text.fx-manybang{animation:fxShake .12s linear var(--fxd,.45s) var(--fxn,12) both}
+.chat-text.fx-laugh{transform-origin:50% 100%;animation:fxLaugh .5s ease-in-out var(--fxd,.45s) 4 both}
+.chat-text.fx-o7{animation:fxSalute .6s cubic-bezier(.2,1.4,.5,1) var(--fxd,.45s) 1 both}
+.chat-text.fx-quote{font-style:italic}
+.chat-text.fx-emoji{font-size:calc(var(--bigsize,56px) * .75);line-height:1.1}
+.chat-msg.fx-f{filter:grayscale(1);opacity:.8}
+.fx-sparkles{position:absolute;left:50%;top:50%;width:0;height:0;pointer-events:none}
+.fx-sparkles>i{position:absolute;font-style:normal;font-size:14px;color:var(--spark,#ffd23f);opacity:0;
+  text-shadow:0 0 6px var(--spark,#ffd23f);animation:fxSpark .9s ease-out var(--sd,0s) 1 forwards}
 
 .chat-msg.alert{font-weight:800}
 .chat-alert-icon{flex-shrink:0}
@@ -53,8 +93,18 @@ html,body{width:100%;height:100%;background:transparent;overflow:hidden}
 @keyframes slideFromRight{from{transform:translateX(40px);opacity:0}to{transform:translateX(0);opacity:1}}
 @keyframes fadeIn{from{opacity:0}to{opacity:1}}
 @keyframes popIn{0%{transform:scale(0);opacity:0}70%{transform:scale(1.08)}100%{transform:scale(1);opacity:1}}
+@keyframes flickFromLeft{0%{transform:translateX(-70px) rotate(-14deg) scale(.85);opacity:0}60%{transform:translateX(6px) rotate(3deg) scale(1.02);opacity:1}100%{transform:none;opacity:1}}
+@keyframes flickFromRight{0%{transform:translateX(70px) rotate(14deg) scale(.85);opacity:0}60%{transform:translateX(-6px) rotate(-3deg) scale(1.02);opacity:1}100%{transform:none;opacity:1}}
 @keyframes bounceIn{0%{transform:scale(.3);opacity:0}55%{transform:scale(1.12)}75%{transform:scale(.94)}100%{transform:scale(1);opacity:1}}
 @keyframes kawaiiIn{0%{transform:scale(0) rotate(-10deg);opacity:0}55%{transform:scale(1.12) rotate(5deg)}78%{transform:scale(.94) rotate(-3deg)}100%{transform:scale(1) rotate(0);opacity:1}}
+@keyframes capsShake{0%{transform:translate(0,0)}25%{transform:translate(1px,-1px) rotate(-.6deg)}50%{transform:translate(-1px,1px)}75%{transform:translate(1px,1px) rotate(.6deg)}100%{transform:translate(0,0)}}
+@keyframes fxPop{0%{transform:scale(1)}40%{transform:scale(1.18)}100%{transform:scale(1)}}
+@keyframes fxTilt{0%,100%{transform:rotate(0)}20%{transform:rotate(-7deg)}45%{transform:rotate(6deg)}70%{transform:rotate(-3deg)}}
+@keyframes fxJolt{0%{transform:translate(0,0) scale(1);text-shadow:none}15%{transform:translate(-4px,-2px) scale(1.12);text-shadow:0 0 14px var(--flash,#ffd23f),0 0 2px var(--flash,#ffd23f)}35%{transform:translate(4px,1px) scale(1.05)}55%{transform:translate(-2px,0) scale(1)}100%{transform:none;text-shadow:none}}
+@keyframes fxShake{0%{transform:translate(0,0)}25%{transform:translate(var(--fxs,2px),calc(var(--fxs,2px) * -.5)) rotate(-1deg)}50%{transform:translate(calc(var(--fxs,2px) * -1),calc(var(--fxs,2px) * .5))}75%{transform:translate(calc(var(--fxs,2px) * .5),var(--fxs,2px)) rotate(1deg)}100%{transform:translate(0,0)}}
+@keyframes fxLaugh{0%,100%{transform:rotate(0) translateY(0)}25%{transform:rotate(-4deg) translateY(-2px)}75%{transform:rotate(4deg) translateY(-2px)}}
+@keyframes fxSalute{0%{transform:translateY(16px);opacity:.3}60%{transform:translateY(-5px);opacity:1}100%{transform:translateY(0);opacity:1}}
+@keyframes fxSpark{0%{transform:translate(0,0) scale(.4);opacity:0}20%{opacity:1}100%{transform:translate(var(--dx),var(--dy)) scale(1.1) rotate(90deg);opacity:0}}
 @keyframes fadeOutMsg{to{opacity:0;transform:translateY(-6px) scale(.96)}}
 </style>
 </head>
@@ -62,6 +112,7 @@ html,body{width:100%;height:100%;background:transparent;overflow:hidden}
 <div id="chatBg"></div>
 <div id="chatWrap"><div id="chatList"></div></div>
 
+<script src="/js/chat-fx.js"></script>
 <script type="module">
 import { setTool, on, startPolling } from '/js/overlay-common.js';
 import { defaultCfg, deepMerge } from '/js/chat-defaults.js';
@@ -74,16 +125,31 @@ const list = document.getElementById('chatList');
 const bg   = document.getElementById('chatBg');
 
 let CFG = defaultCfg();
-let emoteMap = {};
+let tiltFlip = false;
+// helix: name -> url (channel and global Twitch emotes, used only when a
+// message has no emote ranges). third: name -> {u, b, z}. badges: set -> version -> url.
+let ASSETS = { third:{}, badges:{}, helix:{} };
+const pronounsByUser = {};
 const loadedFonts = new Set();
 
-function loadFont(font){
-  if(!font || loadedFonts.has(font)) return;
-  loadedFonts.add(font);
-  const l = document.createElement('link');
-  l.rel = 'stylesheet';
-  l.href = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(font)}:wght@400;600;700;800&display=swap`;
-  document.head.appendChild(l);
+// System fonts are not on Google Fonts; asking for them only produces errors.
+const SYSTEM_FONTS = new Set(['segoe ui','arial','verdana','tahoma','georgia','times new roman','courier new','consolas','impact','comic sans ms','trebuchet ms','calibri','cambria']);
+
+// One stylesheet per family, weight and slant, so a weight a font does not
+// have fails on its own and the browser falls back to the nearest one.
+function loadFont(font, weight, italic){
+  if(!font || SYSTEM_FONTS.has(font.toLowerCase())) return;
+  const w = weight || 400, i = italic ? 1 : 0;
+  [[400,0],[w,i]].forEach(([ww,ii])=>{
+    const key = font+'|'+ww+'|'+ii;
+    if(loadedFonts.has(key)) return;
+    loadedFonts.add(key);
+    const fam = encodeURIComponent(font).replace(/%20/g,'+');
+    const l = document.createElement('link');
+    l.rel = 'stylesheet';
+    l.href = `https://fonts.googleapis.com/css2?family=${fam}:${ii?'ital,wght@1,':'wght@'}${ww}&display=swap`;
+    document.head.appendChild(l);
+  });
 }
 
 function hexToRgba(hex, a){
@@ -93,12 +159,22 @@ function hexToRgba(hex, a){
   return `rgba(${r},${g},${b},${a==null?1:a})`;
 }
 
+function escHtml(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+// Only real colour values reach inline styles.
+function safeColor(c, fallback){ return /^#[0-9a-f]{3,8}$/i.test(String(c||'')) ? c : fallback; }
+function safeFont(f){ return String(f||'').replace(/['"\\;<>{}]/g,''); }
+function safeUrl(u){ return /^(https?:\/\/|data:image\/)/i.test(String(u||'')) ? String(u).replace(/"/g,'%22') : ''; }
+
 function applyBackground(){
   const l = CFG.layout;
   wrap.className = `align-${l.align||'left'} dir-${l.direction||'up'}`;
   list.style.gap = (l.gap==null?8:l.gap)+'px';
   list.style.width = (l.width||460)+'px';
   wrap.style.padding = (l.padding==null?10:l.padding)+'px';
+  const em = l.emotes || {};
+  list.style.setProperty('--bigsize', (em.bigSize||56)+'px');
+  list.style.setProperty('--giantsize', (em.giantSize||112)+'px');
+  list.style.setProperty('--gifsize', (em.gifSize||140)+'px');
   bg.style.backdropFilter = '';
   bg.style.background = 'transparent';
   if(l.bg==='solid'){
@@ -108,8 +184,8 @@ function applyBackground(){
   } else if(l.bg==='panel'){
     bg.style.background = hexToRgba(l.bgColor, l.bgOpacity==null?.35:l.bgOpacity);
     if(l.panelBlur) bg.style.backdropFilter = 'blur(6px)';
-  } else if(l.bg==='image' && l.bgImage){
-    bg.style.background = `${hexToRgba('#000000',0)} url("${l.bgImage}") center/cover no-repeat`;
+  } else if(l.bg==='image' && safeUrl(l.bgImage)){
+    bg.style.background = `${hexToRgba('#000000',0)} url("${safeUrl(l.bgImage)}") center/cover no-repeat`;
   }
 }
 
@@ -122,67 +198,91 @@ function roleFor(ev){
   return 'everyone';
 }
 
+// A viewer with their own style uses it; everyone else gets their role's.
+function styleFor(ev){
+  const login = String(ev.username||'').toLowerCase();
+  const own = login && CFG.viewers && CFG.viewers[login];
+  const base = defaultCfg().roles.everyone;
+  if(own) return deepMerge(base, own);
+  return deepMerge(base, CFG.roles[roleFor(ev)] || CFG.roles.everyone);
+}
+
 function animName(anim, dir){
   if(anim==='fade') return 'fadeIn';
   if(anim==='pop') return 'popIn';
   if(anim==='bounce') return 'bounceIn';
   if(anim==='kawaii') return 'kawaiiIn';
-  // slide
+  if(anim==='flick') return dir==='right' ? 'flickFromRight' : 'flickFromLeft';
   if(dir==='top') return 'slideFromTop';
   if(dir==='left') return 'slideFromLeft';
   if(dir==='right') return 'slideFromRight';
   return 'slideFromBottom';
 }
+function popOrigin(anim, dir){
+  if(anim!=='pop') return '';
+  return dir==='left' ? 'left center' : dir==='right' ? 'right center' : 'center';
+}
 
-function escHtml(s){ return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+// ── Message text and effects (shared with the D.I.Y chat widget) ─────────────
+const FX = window.SparkChatFx;
+const EMOTE_CLS = { emote:'chat-emote', big:'big', giant:'giant', stack:'emote-stack', gif:'chat-gif' };
+const SOURCE_KEY = { '7tv':'seventv', bttv:'bttv', ffz:'ffz' };
 
-function renderText(msg, emotesTag){
+function renderText(ev, skip){
   const l = CFG.layout;
-  if(!l.showEmotes) return escHtml(msg);
-
-  // Preferred: Twitch's per-message emote ranges — works for emotes from ANY
-  // channel, and the /default/ CDN format serves the animated version when
-  // one exists (static otherwise).
-  if(emotesTag){
-    const chars = Array.from(msg||''); // ranges are unicode code-point indices
-    const ranges = [];
-    emotesTag.split('/').forEach(part=>{
-      const i = part.indexOf(':'); if(i<0) return;
-      const id = part.slice(0,i);
-      part.slice(i+1).split(',').forEach(r=>{
-        const [s,e] = r.split('-').map(Number);
-        if(Number.isInteger(s)&&Number.isInteger(e)&&e>=s) ranges.push({id,s,e});
-      });
-    });
-    if(ranges.length){
-      ranges.sort((a,b)=>a.s-b.s);
-      let out='', pos=0;
-      ranges.forEach(({id,s,e})=>{
-        if(s<pos||s>=chars.length) return; // overlapping or bad range — skip
-        out += escHtml(chars.slice(pos,s).join(''));
-        const name = chars.slice(s,e+1).join('');
-        out += `<img class="chat-emote" src="https://static-cdn.jtvnw.net/emoticons/v2/${encodeURIComponent(id)}/default/dark/2.0" alt="${escHtml(name)}">`;
-        pos = e+1;
-      });
-      out += escHtml(chars.slice(pos).join(''));
-      return out;
-    }
+  const max = l.maxChars>0 ? l.maxChars : 0;
+  const msg = ev.message||'';
+  if(!l.showEmotes){
+    const chars = Array.from(msg).slice(skip);
+    const cut = max>0 && chars.length>max;
+    return { html: escHtml((cut?chars.slice(0,max):chars).join(''))+(cut?'…':''), bigOnly:false, text:chars.join('') };
   }
+  const em = l.emotes || {};
+  return FX.buildText(msg, ev.emotes, {
+    skip, max, third: ASSETS.third, helix: ASSETS.helix,
+    // Emotes from a service switched off in the Chat tab are left as words.
+    allow: e => !e.s || em[SOURCE_KEY[e.s]] !== false,
+    big: !!em.big, gigantified: !!ev.gigantified, cls: EMOTE_CLS,
+    gifs: em.gifs !== false ? ev.gifs : '',
+  });
+}
 
-  // Fallback: name-map lookup (channel + global emotes fetched via Helix)
-  const escd = escHtml(msg);
-  if(!Object.keys(emoteMap).length) return escd;
-  return escd.split(/(\s+)/).map(tok=>{
-    const url = emoteMap[tok.trim()];
-    if(url && tok.trim()) return `<img class="chat-emote" src="${url}" alt="${tok}">`;
-    return tok;
-  }).join('');
+function effectSwitches(){
+  const l = CFG.layout;
+  return Object.assign({}, l.fx||{}, { caps: !!l.capsShake });
+}
+
+function badgesHtml(ev, rs){
+  const l = CFG.layout;
+  const mode = l.showBadgeIcons===false ? 'none' : (l.badgeMode||'spark');
+  let out = '';
+  if((mode==='twitch' || mode==='both') && ev.badges){
+    String(ev.badges).split(',').forEach(b=>{
+      const [set, ver] = b.split('/');
+      const url = safeUrl(ASSETS.badges[set] && ASSETS.badges[set][ver]);
+      if(url) out += `<img class="chat-badge chat-badge-img" src="${url}" alt="">`;
+    });
+  }
+  if((mode==='spark' || mode==='both') && rs.badge && (rs.badgeImage || rs.badgeIcon)){
+    out += safeUrl(rs.badgeImage)
+      ? `<img class="chat-badge chat-badge-img" src="${safeUrl(rs.badgeImage)}" alt="">`
+      : `<span class="chat-badge">${escHtml(rs.badgeIcon)}</span>`;
+  }
+  return out;
+}
+
+function pronounHtml(text){
+  const p = CFG.layout.pronouns || {};
+  if(!p.show || !text) return '';
+  const col = safeColor(p.color,'#ffffff');
+  const bgc = hexToRgba(safeColor(p.bg,'#ffffff'), p.bgOpacity==null?.15:p.bgOpacity);
+  return `<span class="chat-pron" style="color:${col};background:${bgc}${p.upper?';text-transform:uppercase':''}">${escHtml(text)}</span>`;
 }
 
 function trimList(){
   const max = CFG.layout.maxMessages || 20;
   while(list.children.length > max){
-    // dir-down uses column-reverse, so DOM-first child is visually oldest either way
+    // Down and right modes reverse the order on screen, so the first child is the oldest either way.
     list.removeChild(list.firstElementChild);
   }
 }
@@ -195,79 +295,152 @@ function scheduleRemoval(card, secs){
   }, secs*1000);
 }
 
+function shapeCard(card, rs, bgCol){
+  const shape = rs.shape||'rounded';
+  card.classList.add('shape-'+shape);
+  if(rs.radius>=0 && ['rounded','speech','square'].includes(shape)) card.style.borderRadius = rs.radius+'px';
+  if(shape==='pill') card.style.borderRadius = Math.round((rs.fontSize||15)*1.7) + 'px';
+  if(shape==='speech'){
+    card.classList.add('tail-'+(rs.tail||'bottom-left'));
+    card.style.setProperty('--tailclr', bgCol);
+  }
+}
+
 function renderMessage(ev){
-  const role = roleFor(ev);
-  const rs = CFG.roles[role] || CFG.roles.everyone;
-  loadFont(rs.font);
+  const l = CFG.layout;
+  const rs = styleFor(ev);
+  const nameFont = rs.nameFont || rs.font || 'Segoe UI';
+  loadFont(rs.font, rs.fontWeight, rs.italic);
+  loadFont(nameFont, rs.nameWeight||800, rs.nameItalic);
 
   const card = document.createElement('div');
-  card.className = `chat-msg shape-${rs.shape||'rounded'}`;
-  card.style.padding = rs.shape==='none' ? '2px 4px' : '6px 12px';
-  if(rs.shape==='hex') card.style.padding = '6px 22px';
-  const bgCol = hexToRgba(rs.bgColor, rs.bgOpacity==null?.85:rs.bgOpacity);
+  card.className = 'chat-msg';
+  if(l.boxWidth==='full' && l.direction!=='left' && l.direction!=='right') card.classList.add('full');
+  const sideways = l.direction==='left' || l.direction==='right';
+  const maxW = l.boxMaxWidth>0 ? l.boxMaxWidth : (sideways ? 360 : 0);
+  if(maxW) card.style.maxWidth = maxW+'px';
+  card.style.padding = rs.shape==='none' ? '2px 4px' : rs.shape==='hex' ? '6px 22px' : '6px 12px';
+  const bgCol = hexToRgba(safeColor(rs.bgColor,'#1e1838'), rs.bgOpacity==null?.85:rs.bgOpacity);
   card.style.background = bgCol;
-  if(rs.borderWidth){ card.style.border = `${rs.borderWidth}px solid ${rs.borderColor}`; }
-  if(rs.glow){ card.style.boxShadow = `0 0 ${rs.glowSize||14}px ${rs.glowColor||rs.borderColor}`; }
-  card.style.fontFamily = `'${rs.font||'Segoe UI'}',sans-serif`;
+  if(rs.borderWidth) card.style.border = `${rs.borderWidth}px solid ${safeColor(rs.borderColor,'#3a315e')}`;
+  const shadows = [];
+  if(rs.glow) shadows.push(`0 0 ${rs.glowSize||14}px ${safeColor(rs.glowColor, safeColor(rs.borderColor,'#ffc83d'))}`);
+  card.style.fontFamily = `'${safeFont(rs.font||'Segoe UI')}',sans-serif`;
   card.style.fontSize = (rs.fontSize||15)+'px';
   card.style.fontWeight = rs.fontWeight||600;
   card.style.fontStyle = rs.italic ? 'italic' : 'normal';
-  card.style.color = rs.textColor || '#fff';
-  if(rs.shape==='none'){
-    card.style.textShadow = '0 1px 3px rgba(0,0,0,.85)';
-  }
-  if(rs.shape==='speech'){
-    card.classList.add('tail-left');
-    card.style.setProperty('--tailclr', bgCol);
-  }
-  if(rs.shape==='pill'){
-    // Cap the radius relative to font size instead of an unbounded 999px —
-    // on wrapped multi-line messages a flat 999px forces the browser to
-    // scale both corner curves to the full box height, which makes them
-    // overlap into a lens/oval shape that clips the text (see shape-pill).
-    card.style.borderRadius = Math.round((rs.fontSize||15)*1.7) + 'px';
+  card.style.color = safeColor(rs.textColor,'#ffffff');
+  const ta = l.textAlign||'left';
+  card.style.textAlign = ta;
+  card.style.justifyContent = ta==='center' ? 'center' : ta==='right' ? 'flex-end' : 'flex-start';
+  if(rs.shape==='none') card.style.textShadow = '0 1px 3px rgba(0,0,0,.85)';
+  shapeCard(card, rs, bgCol);
+  // Tilt uses the separate rotate property so it stays put while the entry animation plays.
+  const tilt = Math.min(15, Math.max(0, Number(l.tilt)||0));
+  if(tilt){
+    tiltFlip = !tiltFlip;
+    card.style.rotate = ((l.tiltAlt!==false && tiltFlip) ? -tilt : tilt) + 'deg';
   }
 
+  const fc = l.firstChat || {};
+  const first = !!ev.first_msg && fc.highlight;
+  if(first) shadows.push(`0 0 0 2px ${safeColor(fc.color,'#ffd23f')}`);
+  if(shadows.length) card.style.boxShadow = shadows.join(',');
+
+  const skip = FX.replySkip(ev);
+  const body = renderText(ev, skip);
+  if(body.bigOnly) card.classList.add('big-only');
+  if(body.html.indexOf('class="chat-gif"') >= 0) card.classList.add('has-gif');
+
   let inner = '';
-  if(CFG.layout.showTimestamp){
+  const rp = l.reply || {};
+  if(rp.show && (ev.reply_name || ev.reply_login)){
+    let quote = '';
+    if(rp.maxChars>0 && ev.reply_body){
+      const chars = Array.from(ev.reply_body);
+      quote = chars.slice(0, rp.maxChars).join('') + (chars.length>rp.maxChars ? '…' : '');
+    }
+    const rbg = hexToRgba(safeColor(rp.bg,'#000000'), rp.bgOpacity==null?.35:rp.bgOpacity);
+    inner += `<div class="chat-reply" style="color:${safeColor(rp.color,'#ffffff')};background:${rbg}">↪ Replying to <b>${escHtml(ev.reply_name||ev.reply_login)}</b>${quote?': '+escHtml(quote):''}</div>`;
+  }
+  if(first && fc.label) inner += `<span class="chat-first" style="background:${safeColor(fc.color,'#ffd23f')}">${escHtml(fc.label)}</span>`;
+  if(l.showTimestamp){
     const t = new Date();
     inner += `<span class="chat-badge" style="opacity:.55;font-size:.8em">${String(t.getHours()).padStart(2,'0')}:${String(t.getMinutes()).padStart(2,'0')}</span>`;
   }
-  if(CFG.layout.showBadgeIcons && rs.badge && (rs.badgeImage || rs.badgeIcon)){
-    inner += rs.badgeImage
-      ? `<img class="chat-badge chat-badge-img" src="${rs.badgeImage}">`
-      : `<span class="chat-badge">${rs.badgeIcon}</span>`;
-  }
-  const uColor = (rs.usernameColor==='auto' && ev.color) ? ev.color : (rs.usernameColor||'#fff');
-  inner += `<span class="chat-user" style="color:${uColor}">${(ev.display||ev.username||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}</span>`;
-  inner += `<span class="chat-colon">:</span>`;
-  inner += `<span class="chat-text">${renderText(ev.message, ev.emotes)}</span>`;
-  card.innerHTML = inner;
+  inner += badgesHtml(ev, rs);
 
-  card.style.animation = `${animName(CFG.layout.animIn, CFG.layout.animInDir)} .45s cubic-bezier(.22,1,.36,1) forwards`;
+  const uColor = (rs.usernameColor==='auto' && ev.color) ? safeColor(ev.color,'#ffffff') : safeColor(rs.usernameColor,'#ffffff');
+  const nameCss = [
+    `color:${uColor}`,
+    `font-family:'${safeFont(nameFont)}',sans-serif`,
+    `font-weight:${rs.nameWeight||800}`,
+    `font-style:${rs.nameItalic?'italic':'normal'}`,
+    rs.nameSize>0 ? `font-size:${rs.nameSize}px` : '',
+    rs.nameTransform && rs.nameTransform!=='none' ? `text-transform:${rs.nameTransform}` : '',
+  ].filter(Boolean).join(';');
+  inner += `<span class="chat-user" style="${nameCss}">${escHtml(ev.display||ev.username||'')}</span>`;
+  const login = String(ev.username||'').toLowerCase();
+  inner += pronounHtml(ev.pronoun || pronounsByUser[login]);
+  inner += `<span class="chat-colon">:</span>`;
+
+  const dur = Math.min(2, Math.max(.1, Number(l.animDur)||.45));
+  const fx = FX.pickEffects(body.plain != null ? body.plain : Array.from(ev.message||'').slice(skip).join(''), body, effectSwitches());
+  const textClasses = ['chat-text'];
+  if(fx.motion==='caps') textClasses.push('caps');
+  else if(fx.motion) textClasses.push('fx-'+fx.motion);
+  if(fx.quote) textClasses.push('fx-quote');
+  if(fx.emoji) textClasses.push('fx-emoji');
+  const textCss = [
+    ev.action ? 'font-style:italic' : '',
+    rs.msgTransform && rs.msgTransform!=='none' ? `text-transform:${rs.msgTransform}` : '',
+    `--fxd:${dur}s`,
+    `--flash:${safeColor((l.fx||{}).flashColor,'#ffd23f')}`,
+    fx.bangs ? FX.bangVars(fx.bangs) : '',
+  ].filter(Boolean).join(';');
+  inner += `<span class="${textClasses.join(' ')}" style="${textCss}">${body.html}</span>`;
+  if(fx.motion==='hype') inner += FX.sparklesHtml();
+  card.innerHTML = inner;
+  if(fx.emoji) card.classList.add('big-only');
+  if(fx.motion==='hype') card.style.setProperty('--spark', safeColor((l.fx||{}).flashColor,'#ffd23f'));
+  // Tagged so a message a moderator deletes, or every message from someone
+  // timed out or banned, can be taken back off the screen.
+  if(ev.msg_id)  card.dataset.mid = ev.msg_id;
+  if(ev.user_id) card.dataset.uid = ev.user_id;
+  if(login) card.dataset.login = login;
+
+  const origin = popOrigin(l.animIn, l.animInDir);
+  if(origin) card.style.transformOrigin = origin;
+  if(fx.f){
+    card.classList.add('fx-f');
+    card.style.animation = 'fadeIn 2.2s ease forwards';
+  } else {
+    const d = fx.long ? Math.min(3.5, dur*2) : dur;
+    card.style.animation = `${animName(l.animIn, l.animInDir)} ${d}s cubic-bezier(.22,1,.36,1) forwards`;
+  }
   list.appendChild(card);
   trimList();
-  if(CFG.layout.autoFade) scheduleRemoval(card, CFG.layout.fadeAfter);
+  if(l.autoFade) scheduleRemoval(card, l.fadeAfter);
 }
 
 function renderAlert(kind, name){
   const as = CFG.alerts[kind];
   if(!as || as.enabled===false) return;
-  loadFont(as.font);
+  loadFont(as.font, as.fontWeight, false);
 
   const card = document.createElement('div');
   card.className = `chat-msg alert shape-${as.shape||'pill'}`;
   card.style.padding = '8px 16px';
   if(as.shape==='hex') card.style.padding = '8px 26px';
-  const abgCol = as.bgColor || '#2a1750';
+  const abgCol = safeColor(as.bgColor,'#2a1750');
   card.style.background = abgCol;
-  if(as.glow){ card.style.boxShadow = `0 0 ${as.glowSize||18}px ${as.glowColor||as.bgColor}`; }
-  card.style.fontFamily = `'${as.font||'Segoe UI'}',sans-serif`;
+  if(as.glow){ card.style.boxShadow = `0 0 ${as.glowSize||18}px ${safeColor(as.glowColor, abgCol)}`; }
+  card.style.fontFamily = `'${safeFont(as.font||'Segoe UI')}',sans-serif`;
   card.style.fontSize = (as.fontSize||16)+'px';
   card.style.fontWeight = as.fontWeight||800;
-  card.style.color = as.textColor || '#fff';
+  card.style.color = safeColor(as.textColor,'#ffffff');
   if(as.shape==='speech'){
-    card.classList.add('tail-left');
+    card.classList.add('tail-bottom-left');
     card.style.setProperty('--tailclr', abgCol);
   }
   if(as.shape==='pill'){
@@ -275,7 +448,7 @@ function renderAlert(kind, name){
   }
 
   const text = (as.text||'{name}').replace('{name}', name||'someone');
-  card.innerHTML = (as.icon?`<span class="chat-alert-icon">${as.icon}</span>`:'') + `<span class="chat-text">${text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}</span>`;
+  card.innerHTML = (as.icon?`<span class="chat-alert-icon">${escHtml(as.icon)}</span>`:'') + `<span class="chat-text">${escHtml(text)}</span>`;
 
   card.style.animation = `${animName(as.animIn, as.animInDir)} .5s cubic-bezier(.22,1,.36,1) forwards`;
   list.appendChild(card);
@@ -283,42 +456,76 @@ function renderAlert(kind, name){
   scheduleRemoval(card, as.duration||6);
 }
 
+function setAssets(a){
+  if(!a) return;
+  const helix = {};
+  (a.twitch||[]).forEach(e=>{ if(e && e.name && e.url) helix[e.name] = e.url; });
+  ASSETS = { third: a.emotes||{}, badges: a.badges||{}, helix };
+}
+
 // ── Live wiring ────────────────────────────────────────────────────────────
 on('_snapshot', snap=>{
   if(snap && snap.cfg) CFG = deepMerge(defaultCfg(), snap.cfg);
+  if(snap && snap.assets) setAssets(snap.assets);
   applyBackground();
 });
 on('settings', ev=>{
   CFG = deepMerge(defaultCfg(), ev.cfg||{});
   applyBackground();
 });
+on('assets', ev=>setAssets(ev.assets));
 on('emotes', ev=>{
-  emoteMap = {};
-  (ev.emotes||[]).forEach(e=>{ if(e.name) emoteMap[e.name] = e.url; });
+  (ev.emotes||[]).forEach(e=>{ if(e.name && e.url) ASSETS.helix[e.name] = e.url; });
 });
+// Pronouns are looked up after a message arrives, so they are filled in on
+// that person's messages already on screen.
+on('chat-pronoun', ev=>{
+  const login = String(ev.login||'').toLowerCase();
+  if(!login) return;
+  pronounsByUser[login] = ev.text || '';
+  if(!ev.text) return;
+  list.querySelectorAll('.chat-msg').forEach(c=>{
+    if(c.dataset.login!==login || c.querySelector('.chat-pron')) return;
+    const u = c.querySelector('.chat-user');
+    if(u) u.insertAdjacentHTML('afterend', pronounHtml(ev.text));
+  });
+});
+function removeMessages(ev){
+  let cards = [];
+  if(ev.kind === 'all') cards = Array.from(list.querySelectorAll('.chat-msg'));
+  else if(ev.kind === 'msg' && ev.msg_id) cards = Array.from(list.querySelectorAll('.chat-msg')).filter(c=>c.dataset.mid===ev.msg_id);
+  else if(ev.kind === 'user' && ev.user_id) cards = Array.from(list.querySelectorAll('.chat-msg')).filter(c=>c.dataset.uid===ev.user_id);
+  cards.forEach(c=>c.remove());
+}
+
 if(!DEMO){
   on('message', ev=>renderMessage(ev));
+  on('chat-remove', ev=>removeMessages(ev));
   on('alert', ev=>renderAlert(ev.kind, ev.name));
 }
 
 setTool('chat');
 startPolling();
 
-// ── Demo mode: cycles through every role + both alerts so the settings
-// panel's live preview shows every customization option in motion. ──────────
+// ── Demo mode: cycles through every role, the extras and both alerts so the
+// settings panel's live preview shows each option in motion. ──────────────────
 if(DEMO){
   const demoMsgs = [
-    { display:'ChattyFan',  message:'this stream is so good today!', is_mod:false, is_sub:false, is_vip:false, is_broadcaster:false, is_follower:false, color:'#ff8f4c' },
-    { display:'FollowerFinn', message:'just found this stream, loving it', is_follower:true, color:'#5ce1ff' },
-    { display:'LoyalSubby', message:'poggers moment right there', is_sub:true, color:'#00b7ff' },
-    { display:'VIPVince',   message:'welcome back everyone!', is_vip:true, color:'#e066ff' },
-    { display:'ModMaria',   message:'reminder: be nice in chat :)', is_mod:true, color:'#43d17a' },
-    { display:'TheStreamer',message:'thanks for hanging out chat!', is_broadcaster:true, color:'#ffc83d' },
+    { display:'ChattyFan',  username:'chattyfan', message:'this stream is so good today!', color:'#ff8f4c', badges:'premium/1' },
+    { display:'FollowerFinn', username:'followerfinn', message:'just found this stream, loving it', is_follower:true, color:'#5ce1ff', first_msg:true },
+    { display:'LoyalSubby', username:'loyalsubby', message:'@ChattyFan same here, best part of my week', is_sub:true, color:'#00b7ff', badges:'subscriber/0',
+      reply_name:'ChattyFan', reply_login:'chattyfan', reply_body:'this stream is so good today!', pronoun:'She/Her' },
+    { display:'VIPVince',   username:'vipvince', message:'Kappa', emotes:'25:0-4', is_vip:true, color:'#e066ff', badges:'vip/1' },
+    { display:'ModMaria',   username:'modmaria', message:'reminder: be nice in chat :)', is_mod:true, color:'#43d17a', badges:'moderator/1', pronoun:'They/Them' },
+    { display:'TheStreamer',username:'thestreamer', message:'LET\'S GOOOO WE DID IT', is_broadcaster:true, color:'#ffc83d', badges:'broadcaster/1' },
   ];
+  // Every other round the same people send lines that show off the message effects.
+  const fxLines = ['wait what just happened?!', 'lol that was amazing', 'GG everyone', 'o7', '"never give up" is the motto', 'THAT WAS INSANE!!!!!'];
   let i = 0;
   function tick(){
     const step = i % 8;
-    if(step < 6) renderMessage(demoMsgs[step]);
+    const round = Math.floor(i/8) % 2;
+    if(step < 6) renderMessage(round ? { ...demoMsgs[step], message: fxLines[step], emotes:'', reply_name:'', reply_login:'', first_msg:false } : demoMsgs[step]);
     else if(step === 6) renderAlert('follow', 'NewFollower'+Math.floor(Math.random()*99));
     else renderAlert('sub', 'FreshSub'+Math.floor(Math.random()*99));
     i++;

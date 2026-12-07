@@ -92,7 +92,8 @@ function applyPosition(elm, pos){
 
 function styleContainer(elm, box){
   elm.style.background = hexToRgba(box.bg, box.bgOpacity);
-  elm.style.color = box.textColor;
+  // A colour saved as an app theme variable (var(--...)) means nothing here.
+  elm.style.color = (box.textColor && !/^var\(/.test(box.textColor)) ? box.textColor : '#f5f1ff';
   elm.style.border = `${box.borderWidth}px solid ${box.borderColor}`;
   elm.style.borderRadius = radiusFor(box);
   elm.style.width = box.width+'px';

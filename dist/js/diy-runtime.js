@@ -9,6 +9,9 @@
  *
  * The page sets window.SPARK_WIDGET_TYPE ('chat' | 'alert'). Styling hooks:
  *   chat  -> #spark-chat .msg .msg-name .msg-text
+ *            plus, when switched on under Chat extras: .msg-reply, .first-chat,
+ *            .badge-twitch, .msg-pronoun, .emote-big, .emote-giant, .msg-gif and the
+ *            message effect classes .fx-caps, .fx-laugh, .fx-hype and so on.
  *   alert -> #spark-alert.alert.show (+ .alert-follow / .alert-sub) .alert-title .alert-name
  */
 (function () {
@@ -72,6 +75,17 @@
         if (ic.t === 'img') return '<img class="badge-icon" onerror="this.remove()" src="/diy/icon?id=' + encodeURIComponent(WID) + '&role=' + role + '">';
         return '<span class="badge-icon">' + esc(ic.v) + '</span>';
       }
+      // Real Twitch badges, from the badge images the Chat tab loads.
+      function twitchBadges(d) {
+        var out = '';
+        String(d.badges || '').split(',').forEach(function (b) {
+          if (!b) return;
+          var p = b.split('/');
+          var url = FXL ? FXL.safeUrl(ASSETS.badges[p[0]] && ASSETS.badges[p[0]][p[1]]) : '';
+          if (url) out += '<img class="badge-twitch" src="' + url + '" alt="">';
+        });
+        return out;
+      }
       // Name colour/glow: a set role colour wins over the chatter's Twitch colour.
       function nameStyle(d) {
         var rs = ROLESTYLE[roleOf(d)] || {};
@@ -129,14 +143,84 @@
       return {
         message: function (d) {
           if (!box) return;
+          var X = EXTRAS || {};
+          var login = String(d.username || '').toLowerCase();
+          var skip = (X.reply && FXL) ? FXL.replySkip(d) : 0;
+          var body = FXL
+            ? FXL.buildText(d.message, d.emotes, {
+                skip: skip, third: X.thirdParty ? ASSETS.third : null, helix: ASSETS.helix,
+                big: !!X.bigEmotes, gigantified: !!X.bigEmotes && !!d.gigantified,
+                gifs: X.gifs ? d.gifs : '',
+                cls: { emote: 'emote', big: 'emote-big', giant: 'emote-giant', stack: 'emote-stack', gif: 'msg-gif' } })
+            : { html: renderMessage(d.message, d.emotes), bigOnly: false, text: String(d.message || '') };
+          var fx = FXL ? FXL.pickEffects(body.plain != null ? body.plain : Array.from(String(d.message || '')).slice(skip).join(''), body, X.fx || {})
+                       : { motion: '' };
+          var isReply = !!X.reply && !!(d.reply_name || d.reply_login);
+          var first = !!X.firstChat && !!d.first_msg;
+
+          var cls = ['msg', 'role-' + roleOf(d)];
+          if (d.action) cls.push('msg-action');
+          if (fx.motion) cls.push('fx-' + fx.motion);
+          if (fx.f) cls.push('fx-f');
+          if (fx.quote) cls.push('fx-quote');
+          if (fx.emoji) cls.push('fx-emoji');
+          if (fx.long) cls.push('fx-long');
+          if (body.bigOnly) cls.push('big-emote');
+          if (X.bigEmotes && d.gigantified) cls.push('giant-emote');
+          if (body.html.indexOf('class="msg-gif"') >= 0) cls.push('has-gif');
+          if (first) cls.push('first-chat');
+          if (isReply) cls.push('is-reply');
+
           var row = document.createElement('div');
-          row.className = 'msg role-' + roleOf(d);
+          row.className = cls.join(' ');
+          var vars = [];
+          if (fx.bangs) vars.push(FXL.bangVars(fx.bangs));
+          if (X.flashColor && /^#[0-9a-f]{3,8}$/i.test(X.flashColor)) vars.push('--flash:' + X.flashColor + ';--spark:' + X.flashColor);
+          if (vars.length) row.setAttribute('style', vars.join(';'));
+          // Tagged so a deleted message, or a timed-out/banned user's
+          // messages, can be taken back off the screen.
+          if (d.msg_id) row.dataset.mid = d.msg_id;
+          if (d.user_id) row.dataset.uid = d.user_id;
+          if (login) row.dataset.login = login;
+
+          var html = '<div class="msg-inner">';
+          if (isReply) {
+            var rb = Array.from(String(d.reply_body || ''));
+            var quote = rb.slice(0, 80).join('') + (rb.length > 80 ? '…' : '');
+            html += '<div class="msg-reply"><span class="msg-reply-arrow">↪</span> Replying to '
+                  + '<span class="msg-reply-name">' + esc(d.reply_name || d.reply_login) + '</span>'
+                  + (quote ? '<span class="msg-reply-text">: ' + esc(quote) + '</span>' : '') + '</div>';
+          }
+          var label = X.firstChatLabel == null ? 'First chat!' : String(X.firstChatLabel);
+          if (first && label) html += '<span class="first-chat-label">' + esc(label) + '</span>';
+          if (X.badges) html += twitchBadges(d);
+          html += iconHtml(d);
           var ns = nameStyle(d);
-          row.innerHTML = '<div class="msg-inner">' + iconHtml(d)
-            + '<span class="msg-name"' + (ns ? ' style="' + esc(ns) + '"' : '') + '>'
-            + esc(d.display || d.username) + '</span>'
-            + '<span class="msg-text">' + renderMessage(d.message, d.emotes) + '</span></div>';
+          html += '<span class="msg-name"' + (ns ? ' style="' + esc(ns) + '"' : '') + '>' + esc(d.display || d.username) + '</span>';
+          var pr = X.pronouns ? (d.pronoun || PRONOUNS[login]) : '';
+          if (pr) html += '<span class="msg-pronoun">' + esc(pr) + '</span>';
+          html += '<span class="msg-text"' + (d.action ? ' style="font-style:italic"' : '') + '>' + body.html + '</span>';
+          if (fx.motion === 'hype' && FXL) html += FXL.sparklesHtml();
+          row.innerHTML = html + '</div>';
           insert(row);
+        },
+        pronoun: function (login, text) {
+          if (!box || !text || !(EXTRAS && EXTRAS.pronouns)) return;
+          [].slice.call(box.querySelectorAll('.msg')).forEach(function (row) {
+            if (row.dataset.login !== login || row.querySelector('.msg-pronoun')) return;
+            var n = row.querySelector('.msg-name');
+            if (n) n.insertAdjacentHTML('afterend', '<span class="msg-pronoun">' + esc(text) + '</span>');
+          });
+        },
+        remove: function (d) {
+          if (!box) return;
+          [].slice.call(box.children).forEach(function (row) {
+            var hit = d.kind === 'all'
+              ? !row.classList.contains('chat-event')
+              : (d.kind === 'msg' ? (d.msg_id && row.dataset.mid === d.msg_id)
+                                  : (d.user_id && row.dataset.uid === d.user_id));
+            if (hit && row.parentNode) row.parentNode.removeChild(row);
+          });
         },
         follow: function (name)         { addEvent('follow', name); },
         sub:    function (name)         { addEvent('sub', name); },
@@ -292,6 +376,18 @@
   var DURMS = window.SPARK_WIDGET_DURMS || 5000;    // alert: on-screen time
   var SHOWTOP = !!window.SPARK_WIDGET_SHOWTOP;      // hype train: name the top contributor
   var WID = window.SPARK_WIDGET_ID || '';
+  var EXTRAS = window.SPARK_WIDGET_EXTRAS || {};    // chat extras switched on for this widget
+  var FXL = window.SparkChatFx || null;              // shared emote / effect logic (chat-fx.js)
+  // Emote and badge data the Chat tab loads: third = 7TV/BTTV/FFZ by name,
+  // badges = set -> version -> image, helix = Twitch emotes by name.
+  var ASSETS = { third: {}, badges: {}, helix: {} };
+  var PRONOUNS = {};
+  function setAssets(a) {
+    if (!a) return;
+    var helix = {};
+    (a.twitch || []).forEach(function (e) { if (e && e.name && e.url) helix[e.name] = e.url; });
+    ASSETS = { third: a.emotes || {}, badges: a.badges || {}, helix: helix };
+  }
   var api = renderers[TYPE] ? renderers[TYPE]() : null;
   var sfx = null;
 
@@ -310,6 +406,7 @@
     if (d.sparkChatEventText) CHATEVENTTEXT = d.sparkChatEventText;
     if (d.sparkRoleStyle) ROLESTYLE = d.sparkRoleStyle;
     if (typeof d.sparkShowTop === 'boolean') SHOWTOP = d.sparkShowTop;
+    if (d.sparkExtras && typeof d.sparkExtras === 'object') EXTRAS = d.sparkExtras;
   });
 
   function playSfx() {
@@ -335,6 +432,13 @@
       api.message(ev);
       return;
     }
+    if (ev.type === 'chat-remove' && api.remove) { api.remove(ev); return; }
+    if (ev.type === 'assets') { setAssets(ev.assets); return; }
+    if (ev.type === 'chat-pronoun') {
+      var lg = String(ev.login || '').toLowerCase();
+      if (lg) { PRONOUNS[lg] = ev.text || ''; if (api.pronoun) api.pronoun(lg, ev.text); }
+      return;
+    }
     if (ev.type === 'hypetrain' && api.hypetrain) {
       api.hypetrain(ev);
       // The sound belongs to a level up, not to every point scored.
@@ -352,12 +456,21 @@
   // ── Live feed (SPARK's chat/event bus) ──────────────────────────────────────
   var since = 0;
   var primed = false;
+  // SPARK's launch id. A different one later means SPARK restarted and its
+  // event numbers began again from zero, so the widget reloads to start fresh.
+  var bootId = null;
   async function poll() {
     try {
       var res = await fetch('/events?since=' + since + '&tool=chat', { cache: 'no-store' });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       var data = await res.json();
+      if (data.boot != null) {
+        if (bootId != null && data.boot !== bootId) { location.reload(); return; }
+        bootId = data.boot;
+      }
       if (!primed) {
+        // The first answer carries the Chat tab's emote and badge data.
+        if (data.snapshot && data.snapshot.assets) setAssets(data.snapshot.assets);
         // Start from "now" so we never replay old chat or an old refresh signal
         // (which would cause a reload loop). Live events after connect flow in.
         if (typeof data.latest === 'number') since = data.latest;
@@ -385,20 +498,37 @@
   var colors = ['#4fc3f7', '#ba68c8', '#ffb74d', '#81c784', '#e57373', '#f06292'];
   var msgs = ['this looks so clean', 'first time here, loving it', 'GG that was wild',
               'what game is this?', 'the styling is sick', 'hi chat o/'];
+  // Lines that show off the message effects, used once any effect is switched on.
+  var fxMsgs = ['wait what just happened?!', 'lol that was amazing', 'gg everyone', 'o7',
+                'THAT WAS INSANE', 'no way!!!!!', 'nice one!', 'is this a new game?', 'F', '"never give up"'];
   function pick(a) { return a[Math.floor(Math.random() * a.length)]; }
 
   var demoRoles = [{}, { is_sub: true }, { is_vip: true }, { is_mod: true }, { is_follower: true }, {}];
   function demoChat() {
-    var who = pick(names), msg = pick(msgs), emotes = '';
-    if (Math.random() < 0.45) {            // sometimes tack a Kappa on, to show emotes
+    var X = EXTRAS || {};
+    var fxAny = X.fx && Object.keys(X.fx).some(function (k) { return X.fx[k] === true; });
+    var fxLine = fxAny && Math.random() < 0.5;
+    var who = pick(names), msg = fxLine ? pick(fxMsgs) : pick(msgs), emotes = '';
+    if (X.bigEmotes && !fxLine && Math.random() < 0.2) {        // a lone emote, to show big emotes
+      msg = 'Kappa'; emotes = '25:0-4';
+    } else if (!fxLine && Math.random() < 0.45) {             // sometimes tack a Kappa on, to show emotes
       var prefix = msg + ' ';
       var start = Array.from(prefix).length;
       msg = prefix + 'Kappa';
       emotes = '25:' + start + '-' + (start + 4);
     }
-    var ev = { type: 'message', username: who, display: who, message: msg, color: pick(colors), emotes: emotes };
+    var ev = { type: 'message', username: who.toLowerCase(), display: who, message: msg, color: pick(colors), emotes: emotes };
     var role = pick(demoRoles);
     for (var k in role) ev[k] = role[k];
+    if (role.is_sub) ev.badges = 'subscriber/0';
+    else if (role.is_mod) ev.badges = 'moderator/1';
+    else if (role.is_vip) ev.badges = 'vip/1';
+    if (X.reply && Math.random() < 0.25) {
+      var to = pick(names);
+      ev.reply_name = to; ev.reply_login = to.toLowerCase(); ev.reply_body = pick(msgs);
+    }
+    if (X.firstChat && Math.random() < 0.15) ev.first_msg = true;
+    if (X.pronouns && Math.random() < 0.5) ev.pronoun = pick(['He/Him', 'She/Her', 'They/Them', 'Any']);
     handle(ev, true);
   }
   function demoFollow() { handle({ type: 'alert', kind: 'follow', name: pick(names) }, true); }

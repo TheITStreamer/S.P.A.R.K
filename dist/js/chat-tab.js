@@ -3,22 +3,36 @@ import { $, esc, renderOverlayBar } from './utils.js';
 import {
   defaultCfg, deepMerge, applyPreset, PRESETS,
   ROLE_KEYS, ROLE_LABELS, SHAPES, SHAPE_LABELS, ANIMS, ANIM_LABELS, DIRS,
-  BACKGROUNDS, BACKGROUND_LABELS,
+  BACKGROUNDS, BACKGROUND_LABELS, DIRECTIONAL_ANIMS, TAILS, TAIL_LABELS,
+  FONT_WEIGHTS, TRANSFORMS, BADGE_MODES, FX_LIST, viewerStyleFrom,
 } from './chat-defaults.js';
 import { playSound as playAudioFile } from './audio.js';
 import { fontChoices } from './fonts.js';
+import { uiAlert, uiConfirm, uiPrompt, undoToast, toast } from './ui.js';
 
 const { invoke } = window.__TAURI__.core;
 const dialog = window.__TAURI__.dialog;
-
-const FONT_WEIGHTS = [{v:400,l:'Regular'},{v:600,l:'Semibold'},{v:700,l:'Bold'},{v:800,l:'Extra Bold'}];
 
 let cfg = defaultCfg();
 cfg.ignoreList = [];
 cfg.preset = 'Custom';
 let activeRole = 'everyone';
-let liveLog = []; // {username, display, message, ignored}
+let liveLog = []; // {username, display, message, ignored, held, ev}
 let saveTimer = null;
+let saveOnlyTimer = null;
+let botLogin = '';
+let botCheckedAt = 0;
+// login -> pronoun text ('' = none set), or null while a lookup is running
+const pronounCache = new Map();
+let pronounError = '';
+let assetStatus = null;
+let assetsTimer = null;
+// Settings a preset never touches: they decide which messages show, or belong to one viewer.
+const KEEP_ON_PRESET = ['ignoreList','customPresets','viewers','filters','trustSeen'];
+function withKept(next){
+  KEEP_ON_PRESET.forEach(k=>{ if(cfg[k] !== undefined) next[k] = cfg[k]; });
+  return next;
+}
 
 // Reads the in-memory mirror of Rust's follower cache (store.js), falling back
 // to an API check on a miss. fromApi tells the mirror not to echo the result
@@ -43,7 +57,14 @@ function persist(){
 }
 function pushNow(){
   invoke('save_chat', { data: cfg });
-  invoke('chat_overlay_settings', { cfg });
+  // The first-message times are only used here, so the overlay is not sent them.
+  const { trustSeen, ...forOverlay } = cfg;
+  invoke('chat_overlay_settings', { cfg: forOverlay });
+}
+// Saves without re-sending the style to the overlay.
+function saveOnly(){
+  clearTimeout(saveOnlyTimer);
+  saveOnlyTimer = setTimeout(()=>invoke('save_chat', { data: cfg }), 1000);
 }
 
 function markCustom(){
@@ -102,10 +123,7 @@ function wirePresetPicker(){
     btn.addEventListener('click', ()=>{
       const name = btn.dataset.preset;
       if(name!=='Custom'){
-        const ignoreList = cfg.ignoreList, customPresets = cfg.customPresets;
-        cfg = applyPreset(name);
-        cfg.ignoreList = ignoreList;
-        cfg.customPresets = customPresets;
+        cfg = withKept(applyPreset(name));
         cfg.preset = name;
       } else {
         cfg.preset = 'Custom';
@@ -118,19 +136,19 @@ function wirePresetPicker(){
     btn.addEventListener('click', ()=>applyCustomPreset(btn.dataset.custompreset));
   });
   document.querySelectorAll('.chCustomPresetDel').forEach(btn=>{
-    btn.addEventListener('click', e=>{
+    btn.addEventListener('click', async e=>{
       e.stopPropagation();
-      if(confirm(`Delete saved preset "${btn.dataset.delpreset}"?`)) deleteCustomPreset(btn.dataset.delpreset);
+      if(await uiConfirm(`Delete saved preset "${btn.dataset.delpreset}"?`, { okText:'Delete', danger:true })) deleteCustomPreset(btn.dataset.delpreset);
     });
   });
   on('chSaveCustomPreset','click', saveCustomPreset);
 }
 
 // ── User-defined presets (built from whatever's currently configured) ──────
-function saveCustomPreset(){
-  const name = (prompt('Name this preset:')||'').trim();
+async function saveCustomPreset(){
+  const name = ((await uiPrompt('Name this preset:'))||'').trim();
   if(!name) return;
-  if(name === 'Custom' || PRESETS[name]){ alert(`"${name}" is a built-in preset name. Pick a different one.`); return; }
+  if(name === 'Custom' || PRESETS[name]){ uiAlert(`"${name}" is a built-in preset name. Pick a different one.`); return; }
   if(!cfg.customPresets) cfg.customPresets = {};
   cfg.customPresets[name] = {
     layout: JSON.parse(JSON.stringify(cfg.layout)),
@@ -144,10 +162,7 @@ function saveCustomPreset(){
 function applyCustomPreset(name){
   const patch = cfg.customPresets && cfg.customPresets[name];
   if(!patch) return;
-  const ignoreList = cfg.ignoreList, customPresets = cfg.customPresets;
-  cfg = deepMerge(defaultCfg(), patch);
-  cfg.ignoreList = ignoreList;
-  cfg.customPresets = customPresets;
+  cfg = withKept(deepMerge(defaultCfg(), patch));
   cfg.preset = name;
   buildLeft();
   pushNow();
@@ -163,105 +178,330 @@ function deleteCustomPreset(name){
 // The ignore list lives in Settings (global, shared by all tools). The quick-
 // Ignore buttons in the Live Chat log below write to that global list.
 
-// ── Layout & background ────────────────────────────────────────────────────
-function layoutSectionHtml(){
-  const l = cfg.layout;
+// ── Field binding ─────────────────────────────────────────────────────────────
+// Connects one input to one setting. Style settings flip the preset picker to
+// Custom; filter settings (style:false) do not, since presets never set them.
+function bind(id, obj, key, kind, opts){
+  const o = opts || {};
+  const evt = (kind==='check' || kind==='select' || kind==='font') ? 'change' : 'input';
+  on(id, evt, e=>{
+    const t = e.target;
+    let v;
+    if(kind==='check') v = t.checked;
+    else if(kind==='int') v = parseInt(t.value, 10);
+    else if(kind==='float') v = parseFloat(t.value);
+    else if(kind==='font') v = t.value.trim();
+    else v = t.value;
+    if((kind==='int' || kind==='float') && !Number.isFinite(v)) return;
+    obj[key] = v;
+    if(o.style !== false) markCustom();
+    persist();
+    if(o.after) o.after(v);
+  });
+}
+function subHead(text){ return `<div style="font-weight:700;margin:16px 0 6px">${text}</div>`; }
+function grid(cols, inner){ return `<div style="display:grid;grid-template-columns:repeat(${cols},1fr);gap:10px;align-items:end">${inner}</div>`; }
+function fontInput(id, val, placeholder){
+  return `<input type="text" id="${id}" list="chFontList" value="${esc(val||'')}" placeholder="${esc(placeholder||'')}" autocomplete="off" spellcheck="false">`;
+}
+const ALIGN3 = [{v:'left',l:'Left'},{v:'center',l:'Centre'},{v:'right',l:'Right'}];
+
+// ── Look ─────────────────────────────────────────────────────────────────────
+function lookSectionHtml(){
+  const l = cfg.layout, rp = l.reply, fc = l.firstChat;
   return `
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+  ${grid(2, `
     ${field('Background style', selectInput('lfBg', BACKGROUNDS.map(b=>({v:b,l:BACKGROUND_LABELS[b]})), l.bg))}
-    <div style="align-self:end">${checkInput('lfBlur', l.panelBlur, 'Blur panel background')}</div>
+    <div>${checkInput('lfBlur', l.panelBlur, 'Blur panel background')}</div>
     ${field('Background colour', colorInput('lfBgColor', l.bgColor))}
     ${field('Gradient 2nd colour', colorInput('lfBgColor2', l.bgColor2))}
     ${field('Background opacity', numInput('lfBgOpacity', l.bgOpacity, 0, 1, .05))}
     ${l.bg==='image' ? field('Background image URL', `<input type="text" id="lfBgImage" value="${esc(l.bgImage||'')}" placeholder="https://...">`) : ''}
-  </div>
+  `)}
   ${l.bg==='image' ? `<div class="hint">Image URL must be a public web link. Local files can't be reached by an OBS browser source.</div>` : ''}
-  <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:10px">
-    ${field('New messages grow', selectInput('lfDir', [{v:'up',l:'Upward (newest bottom)'},{v:'down',l:'Downward (newest top)'}], l.direction))}
-    ${field('Alignment', selectInput('lfAlign', [{v:'left',l:'Left'},{v:'center',l:'Centre'},{v:'right',l:'Right'}], l.align))}
+  ${subHead('Layout')}
+  ${grid(3, `
+    ${field('New messages come in', selectInput('lfDir', [
+      {v:'up',l:'Bottom, grows up'},{v:'down',l:'Top, grows down'},
+      {v:'left',l:'Sideways, newest right'},{v:'right',l:'Sideways, newest left'}], l.direction))}
+    ${field('List position', selectInput('lfAlign', ALIGN3, l.align))}
+    ${field('Text inside each box', selectInput('lfTextAlign', ALIGN3, l.textAlign))}
     ${field('Max messages shown', numInput('lfMax', l.maxMessages, 3, 60, 1))}
-    ${field('List width (px)', numInput('lfWidth', l.width, 200, 900, 10))}
-    ${field('Spacing between (px)', numInput('lfGap', l.gap, 0, 30, 1))}
+    ${field('List width (px)', numInput('lfWidth', l.width, 200, 1900, 10))}
+    ${field('Spacing between (px)', numInput('lfGap', l.gap, 0, 40, 1))}
     ${field('Outer padding (px)', numInput('lfPad', l.padding, 0, 60, 1))}
-  </div>
-  <div class="row mt" style="gap:14px;flex-wrap:wrap">
-    ${checkInput('lfFade', l.autoFade, 'Auto-fade old messages')}
-    ${field('Fade after (sec)', numInput('lfFadeSecs', l.fadeAfter, 3, 120, 1))}
-  </div>
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px">
-    ${field('Entry animation', selectInput('lfAnim', ANIMS.map(x=>({v:x,l:ANIM_LABELS[x]})), l.animIn))}
-    ${l.animIn==='slide' ? field('Entry direction', selectInput('lfAnimDir', DIRS.map(x=>({v:x,l:x[0].toUpperCase()+x.slice(1)})), l.animInDir)) : ''}
-  </div>
-  <div class="row mt" style="gap:14px;flex-wrap:wrap">
-    ${checkInput('lfTimestamp', l.showTimestamp, 'Show timestamps')}
-    ${checkInput('lfBadges', l.showBadgeIcons, 'Show badge icons')}
-    ${checkInput('lfEmotes', l.showEmotes, 'Show emote images')}
-  </div>`;
+    ${field('Box width', selectInput('lfBoxWidth', [{v:'fit',l:'Fit to the text'},{v:'full',l:'Full list width'}], l.boxWidth))}
+    ${field('Max box width (px, 0 = none)', numInput('lfBoxMax', l.boxMaxWidth, 0, 1900, 10))}
+  `)}
+  ${grid(2, `
+    ${field('Shorten messages longer than (letters, 0 = never)', numInput('lfMaxChars', l.maxChars, 0, 500, 1))}
+    <div>${checkInput('lfTimestamp', l.showTimestamp, 'Show timestamps')}</div>
+    ${field('Tilt (degrees, 0 = straight)', numInput('lfTilt', l.tilt||0, 0, 15, 1))}
+    <div>${checkInput('lfTiltAlt', l.tiltAlt!==false, 'Alternate the tilt each message')}</div>
+  `)}
+  ${subHead('Replies')}
+  ${checkInput('lfReply', rp.show, 'Show "Replying to" above a reply')}
+  ${grid(2, `
+    ${field('Letters of the original (0 = name only)', numInput('lfReplyChars', rp.maxChars, 0, 200, 1))}
+    ${field('Text colour', colorInput('lfReplyColor', rp.color))}
+    ${field('Background', colorInput('lfReplyBg', rp.bg))}
+    ${field('Background opacity', numInput('lfReplyBgOp', rp.bgOpacity, 0, 1, .05))}
+  `)}
+  ${subHead('First-time chatters')}
+  ${checkInput('lfFirst', fc.highlight, 'Highlight the first message someone ever sends in your channel')}
+  ${grid(2, `
+    ${field('Label (blank = no label)', `<input type="text" id="lfFirstLabel" value="${esc(fc.label||'')}">`)}
+    ${field('Highlight colour', colorInput('lfFirstColor', fc.color))}
+  `)}`;
 }
-function rebuildLayoutSection(){
-  const el = $('chLayoutSection'); if(!el) return;
-  el.innerHTML = layoutSectionHtml();
-  wireLayoutSection();
-}
-function wireLayoutSection(){
-  const l = cfg.layout;
-  on('lfBg','change', e=>{ l.bg=e.target.value; markCustom(); persist(); rebuildLayoutSection(); });
-  on('lfBlur','change', e=>{ l.panelBlur=e.target.checked; markCustom(); persist(); });
-  on('lfBgColor','input', e=>{ l.bgColor=e.target.value; markCustom(); persist(); });
-  on('lfBgColor2','input', e=>{ l.bgColor2=e.target.value; markCustom(); persist(); });
-  on('lfBgOpacity','input', e=>{ l.bgOpacity=parseFloat(e.target.value); markCustom(); persist(); });
-  on('lfBgImage','input', e=>{ l.bgImage=e.target.value; markCustom(); persist(); });
-  on('lfDir','change', e=>{ l.direction=e.target.value; markCustom(); persist(); });
-  on('lfAlign','change', e=>{ l.align=e.target.value; markCustom(); persist(); });
-  on('lfMax','input', e=>{ l.maxMessages=parseInt(e.target.value)||20; markCustom(); persist(); });
-  on('lfWidth','input', e=>{ l.width=parseInt(e.target.value)||460; markCustom(); persist(); });
-  on('lfGap','input', e=>{ l.gap=parseInt(e.target.value)||8; markCustom(); persist(); });
-  on('lfPad','input', e=>{ l.padding=parseInt(e.target.value)||10; markCustom(); persist(); });
-  on('lfFade','change', e=>{ l.autoFade=e.target.checked; markCustom(); persist(); });
-  on('lfFadeSecs','input', e=>{ l.fadeAfter=parseInt(e.target.value)||20; markCustom(); persist(); });
-  on('lfAnim','change', e=>{ l.animIn=e.target.value; markCustom(); persist(); rebuildLayoutSection(); });
-  on('lfAnimDir','change', e=>{ l.animInDir=e.target.value; markCustom(); persist(); });
-  on('lfTimestamp','change', e=>{ l.showTimestamp=e.target.checked; markCustom(); persist(); });
-  on('lfBadges','change', e=>{ l.showBadgeIcons=e.target.checked; markCustom(); persist(); });
-  on('lfEmotes','change', e=>{ l.showEmotes=e.target.checked; markCustom(); persist(); });
+function rebuildLookSection(){ const el = $('chLookSection'); if(!el) return; el.innerHTML = lookSectionHtml(); wireLookSection(); }
+function wireLookSection(){
+  const l = cfg.layout, rp = l.reply, fc = l.firstChat;
+  bind('lfBg', l, 'bg', 'select', { after: rebuildLookSection });
+  bind('lfBlur', l, 'panelBlur', 'check');
+  bind('lfBgColor', l, 'bgColor', 'color');
+  bind('lfBgColor2', l, 'bgColor2', 'color');
+  bind('lfBgOpacity', l, 'bgOpacity', 'float');
+  bind('lfBgImage', l, 'bgImage', 'text');
+  bind('lfDir', l, 'direction', 'select');
+  bind('lfAlign', l, 'align', 'select');
+  bind('lfTextAlign', l, 'textAlign', 'select');
+  bind('lfMax', l, 'maxMessages', 'int');
+  bind('lfWidth', l, 'width', 'int');
+  bind('lfGap', l, 'gap', 'int');
+  bind('lfPad', l, 'padding', 'int');
+  bind('lfBoxWidth', l, 'boxWidth', 'select');
+  bind('lfBoxMax', l, 'boxMaxWidth', 'int');
+  bind('lfMaxChars', l, 'maxChars', 'int');
+  bind('lfTimestamp', l, 'showTimestamp', 'check');
+  bind('lfTilt', l, 'tilt', 'int');
+  bind('lfTiltAlt', l, 'tiltAlt', 'check');
+  bind('lfReply', rp, 'show', 'check');
+  bind('lfReplyChars', rp, 'maxChars', 'int');
+  bind('lfReplyColor', rp, 'color', 'color');
+  bind('lfReplyBg', rp, 'bg', 'color');
+  bind('lfReplyBgOp', rp, 'bgOpacity', 'float');
+  bind('lfFirst', fc, 'highlight', 'check');
+  bind('lfFirstLabel', fc, 'label', 'text');
+  bind('lfFirstColor', fc, 'color', 'color');
 }
 
-// ── Role styles ────────────────────────────────────────────────────────────
-function roleSectionHtml(){
-  const r = cfg.roles[activeRole];
+// ── Motion ───────────────────────────────────────────────────────────────────
+function animDirOptions(anim){
+  if(anim==='pop') return [{v:'bottom',l:'From the centre'},{v:'left',l:'From the left'},{v:'right',l:'From the right'}];
+  if(anim==='flick') return [{v:'left',l:'From the left'},{v:'right',l:'From the right'}];
+  return DIRS.map(x=>({v:x,l:'From the '+x}));
+}
+function motionSectionHtml(){
+  const l = cfg.layout;
   return `
-  <div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:12px">
+  ${grid(3, `
+    ${field('Entry animation', selectInput('lfAnim', ANIMS.map(x=>({v:x,l:ANIM_LABELS[x]})), l.animIn))}
+    ${DIRECTIONAL_ANIMS.includes(l.animIn) ? field('Direction', selectInput('lfAnimDir', animDirOptions(l.animIn), l.animInDir)) : '<div></div>'}
+    ${field('Speed (seconds, 0.1 to 2)', numInput('lfAnimDur', l.animDur, .1, 2, .05))}
+  `)}
+  <div class="row mt" style="gap:14px;flex-wrap:wrap;align-items:end">
+    ${checkInput('lfFade', l.autoFade, 'Fade old messages away')}
+    ${field('Fade after (sec)', numInput('lfFadeSecs', l.fadeAfter, 3, 600, 1))}
+  </div>
+  ${subHead('Message effects')}
+  <div class="row" style="gap:8px;align-items:center;margin-bottom:8px">
+    <button class="btn-sm btn-ghost" id="lfFxAllOn">All on</button>
+    <button class="btn-sm btn-ghost" id="lfFxAllOff">All off</button>
+    <span class="hint" style="margin:0">If a message matches more than one, the one higher in this list wins.</span>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:2px">${FX_LIST.map(x=>checkInput('lfFx_'+x.k, fxOn(x.k), esc(x.l))).join('')}</div>
+  ${grid(2, field('Flash and sparkle colour', colorInput('lfFxColor', l.fx.flashColor)))}`;
+}
+// ALL CAPS has its own older setting; every other effect lives under layout.fx.
+function fxOn(k){ return k==='caps' ? !!cfg.layout.capsShake : !!cfg.layout.fx[k]; }
+function setFx(k, v){ if(k==='caps') cfg.layout.capsShake = v; else cfg.layout.fx[k] = v; }
+function rebuildMotionSection(){ const el = $('chMotionSection'); if(!el) return; el.innerHTML = motionSectionHtml(); wireMotionSection(); }
+function wireMotionSection(){
+  const l = cfg.layout;
+  bind('lfAnim', l, 'animIn', 'select', { after: v=>{
+    const opts = animDirOptions(v).map(o=>o.v);
+    if(DIRECTIONAL_ANIMS.includes(v) && !opts.includes(l.animInDir)) l.animInDir = opts[0];
+    rebuildMotionSection();
+  }});
+  bind('lfAnimDir', l, 'animInDir', 'select');
+  bind('lfAnimDur', l, 'animDur', 'float');
+  bind('lfFade', l, 'autoFade', 'check');
+  bind('lfFadeSecs', l, 'fadeAfter', 'int');
+  FX_LIST.forEach(x=>{
+    on('lfFx_'+x.k, 'change', e=>{ setFx(x.k, e.target.checked); markCustom(); persist(); });
+  });
+  const all = v=>{ FX_LIST.forEach(x=>setFx(x.k, v)); markCustom(); persist(); rebuildMotionSection(); };
+  on('lfFxAllOn', 'click', ()=>all(true));
+  on('lfFxAllOff', 'click', ()=>all(false));
+  bind('lfFxColor', l.fx, 'flashColor', 'color');
+}
+
+// ── Emotes, badges and pronouns ──────────────────────────────────────────────
+function emoteSectionHtml(){
+  const l = cfg.layout, em = l.emotes, pr = l.pronouns;
+  const mode = l.showBadgeIcons===false ? 'none' : (l.badgeMode||'spark');
+  return `
+  ${checkInput('lfEmotes', l.showEmotes, 'Show emotes as pictures')}
+  <div class="row mt" style="gap:14px;flex-wrap:wrap">
+    ${checkInput('lfE7tv', em.seventv, '7TV emotes')}
+    ${checkInput('lfEbttv', em.bttv, 'BTTV emotes')}
+    ${checkInput('lfEffz', em.ffz, 'FFZ emotes')}
+  </div>
+  <div class="row mt" style="gap:8px;align-items:center">
+    <button class="btn-sm btn-ghost" id="lfAssetReload">Reload emotes</button>
+    <span class="hint" id="chAssetStatus" style="margin:0"></span>
+  </div>
+  ${subHead('Big emotes')}
+  ${grid(3, `
+    <div>${checkInput('lfBig', em.big, 'A message that is just one emote shows big')}</div>
+    ${field('Big emote size (px)', numInput('lfBigSize', em.bigSize, 24, 300, 2))}
+    ${field('Gigantified emote size (px)', numInput('lfGiantSize', em.giantSize, 48, 400, 2))}
+  `)}
+  <div class="hint">Gigantified emotes are the ones viewers pay Bits to make huge in Twitch chat.</div>
+  ${subHead('GIFs')}
+  ${grid(2, `
+    <div>${checkInput('lfGifs', em.gifs!==false, 'Show GIFs people post in chat')}</div>
+    ${field('Max GIF height (px)', numInput('lfGifSize', em.gifSize||140, 40, 400, 10))}
+  `)}
+  <div class="hint">Switched off, a GIF shows as its description in brackets, the way Twitch sends it.</div>
+  ${subHead('Badges')}
+  ${grid(2, field('Badges next to names', selectInput('lfBadgeMode', BADGE_MODES, mode)))}
+  <div class="hint">SPARK role icons are the ones set per role below. Real Twitch badges are the ones viewers see in Twitch chat.</div>
+  ${subHead('Pronouns')}
+  ${checkInput('lfPron', pr.show, 'Show pronouns next to names')}
+  ${grid(4, `
+    ${field('Text colour', colorInput('lfPronColor', pr.color))}
+    ${field('Background', colorInput('lfPronBg', pr.bg))}
+    ${field('Background opacity', numInput('lfPronBgOp', pr.bgOpacity, 0, 1, .05))}
+    <div>${checkInput('lfPronUpper', pr.upper, 'UPPERCASE')}</div>
+  `)}
+  <div class="hint">Pronouns come from pronouns.alejo.io, where viewers set their own. Viewers who have not set any show none.</div>
+  <div class="hint" id="chPronErr" style="color:var(--danger,#ff6b6b)">${pronounError?esc('Pronoun lookup failed: '+pronounError):''}</div>`;
+}
+function rebuildEmoteSection(){ const el = $('chEmoteSection'); if(!el) return; el.innerHTML = emoteSectionHtml(); wireEmoteSection(); renderAssetStatus(); }
+function wireEmoteSection(){
+  const l = cfg.layout, em = l.emotes, pr = l.pronouns;
+  bind('lfEmotes', l, 'showEmotes', 'check');
+  bind('lfE7tv', em, 'seventv', 'check', { after: refetchAssetsSoon });
+  bind('lfEbttv', em, 'bttv', 'check', { after: refetchAssetsSoon });
+  bind('lfEffz', em, 'ffz', 'check', { after: refetchAssetsSoon });
+  on('lfAssetReload', 'click', ()=>fetchEmotes());
+  bind('lfBig', em, 'big', 'check');
+  bind('lfBigSize', em, 'bigSize', 'int');
+  bind('lfGiantSize', em, 'giantSize', 'int');
+  bind('lfGifs', em, 'gifs', 'check');
+  bind('lfGifSize', em, 'gifSize', 'int');
+  on('lfBadgeMode', 'change', e=>{
+    l.badgeMode = e.target.value === 'none' ? (l.badgeMode||'spark') : e.target.value;
+    l.showBadgeIcons = e.target.value !== 'none';
+    markCustom(); persist();
+  });
+  bind('lfPron', pr, 'show', 'check');
+  bind('lfPronColor', pr, 'color', 'color');
+  bind('lfPronBg', pr, 'bg', 'color');
+  bind('lfPronBgOp', pr, 'bgOpacity', 'float');
+  bind('lfPronUpper', pr, 'upper', 'check');
+}
+
+// ── Filters ──────────────────────────────────────────────────────────────────
+const TRUST_OPTIONS = [
+  {v:0,l:'Off'},{v:2,l:'2 hours'},{v:6,l:'6 hours'},{v:12,l:'12 hours'},
+  {v:24,l:'1 day'},{v:48,l:'2 days'},{v:168,l:'1 week'},
+];
+function filterSectionHtml(){
+  const f = cfg.filters;
+  return `
+  <div class="hint" style="margin-top:0">These only change what the overlay shows. Commands and everything else in SPARK still see every message.</div>
+  ${checkInput('ffCmd', f.hideCommands, 'Hide commands (messages starting with !)')}
+  ${checkInput('ffBot', f.hideBot, `Hide messages from my bot account${botLogin?` (@${esc(botLogin)})`:''}`)}
+  ${field('Also hide these names (separate with commas)', `<input type="text" id="ffNames" value="${esc(f.hideNames||'')}" placeholder="nightbot, streamelements">`)}
+  ${subHead('Trust buffer')}
+  <div class="hint" style="margin-top:0">Holds back messages from people chatting in your channel for the very first time, until this much time has passed since their first message. You, mods and VIPs are never held. Held messages show in the Live Chat list below with a button to let them through.</div>
+  ${grid(3, `
+    ${field('Hold new chatters for', selectInput('ffTrust', TRUST_OPTIONS, f.trustHours||0))}
+    <div>${checkInput('ffTrustSubs', f.trustSubs, 'Subscribers skip the wait')}</div>
+    <div>${checkInput('ffTrustFol', f.trustFollowers, 'Followers skip the wait')}</div>
+  `)}`;
+}
+function rebuildFilterSection(){ const el = $('chFilterSection'); if(!el) return; el.innerHTML = filterSectionHtml(); wireFilterSection(); }
+function wireFilterSection(){
+  const f = cfg.filters;
+  bind('ffCmd', f, 'hideCommands', 'check', { style:false });
+  bind('ffBot', f, 'hideBot', 'check', { style:false, after: v=>{ if(v) refreshBotLogin(true); } });
+  bind('ffNames', f, 'hideNames', 'text', { style:false });
+  bind('ffTrust', f, 'trustHours', 'int', { style:false });
+  bind('ffTrustSubs', f, 'trustSubs', 'check', { style:false });
+  bind('ffTrustFol', f, 'trustFollowers', 'check', { style:false });
+}
+
+// ── Role and viewer styles ──────────────────────────────────────────────────
+const isViewerKey = k => String(k).startsWith('v:');
+function activeStyle(){
+  if(isViewerKey(activeRole)) return cfg.viewers[activeRole.slice(2)];
+  return cfg.roles[activeRole];
+}
+function roleSectionHtml(){
+  if(isViewerKey(activeRole) && !cfg.viewers[activeRole.slice(2)]) activeRole = 'everyone';
+  const r = activeStyle();
+  const isV = isViewerKey(activeRole);
+  const viewers = Object.keys(cfg.viewers||{}).sort();
+  return `
+  <div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:8px">
     ${ROLE_KEYS.map(k=>`<button class="btn-sm chRoleBtn ${k===activeRole?'btn-gold':'btn-ghost'}" data-role="${k}">${ROLE_LABELS[k]}</button>`).join('')}
   </div>
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-    <div style="align-self:end">${checkInput('rfUserAuto', r.usernameColor==='auto', "Use viewer's Twitch name colour")}</div>
-    ${field('Username colour (if not auto)', colorInput('rfUserColor', r.usernameColor==='auto'?'#ffc83d':r.usernameColor))}
+  <div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:12px">
+    ${viewers.map(v=>`<button class="btn-sm chRoleBtn ${('v:'+v)===activeRole?'btn-gold':'btn-ghost'}" data-role="v:${esc(v)}">@${esc(v)}</button>`).join('')}
+    <button class="btn-sm btn-ghost" id="rfAddViewer">+ Style for one viewer…</button>
+  </div>
+  ${isV ? `<div class="row" style="gap:8px;align-items:center;margin-bottom:10px">
+    <span class="hint" style="margin:0;flex:1">Every message from <b>@${esc(activeRole.slice(2))}</b> uses this style, whatever their role.</span>
+    <button class="btn-sm btn-ghost" id="rfDelViewer">Remove</button>
+  </div>` : ''}
+  ${grid(2, `
+    <div>${checkInput('rfUserAuto', r.usernameColor==='auto', "Use viewer's Twitch name colour")}</div>
+    ${field('Name colour (if not auto)', colorInput('rfUserColor', r.usernameColor==='auto'?'#ffc83d':r.usernameColor))}
     ${field('Message text colour', colorInput('rfTextColor', r.textColor))}
     ${field('Bubble background', colorInput('rfBgColor', r.bgColor))}
     ${field('Background opacity', numInput('rfBgOpacity', r.bgOpacity, 0, 1, .05))}
     ${field('Border colour', colorInput('rfBorderColor', r.borderColor))}
     ${field('Border width (px)', numInput('rfBorderWidth', r.borderWidth, 0, 8, 1))}
     ${field('Shape', selectInput('rfShape', SHAPES.map(s=>({v:s,l:SHAPE_LABELS[s]})), r.shape))}
-    ${field('Font', selectInput('rfFont', fontChoices(), r.font))}
-    ${field('Font size (px)', numInput('rfFontSize', r.fontSize, 10, 32, 1))}
-    ${field('Font weight', selectInput('rfFontWeight', FONT_WEIGHTS, r.fontWeight))}
-    <div style="align-self:end">${checkInput('rfItalic', r.italic, 'Italic')}</div>
-  </div>
-  <div class="row mt" style="gap:14px;flex-wrap:wrap;align-items:center">
+    ${r.shape==='speech' ? field('Tail position', selectInput('rfTail', TAILS.map(t=>({v:t,l:TAIL_LABELS[t]})), r.tail||'bottom-left')) : ''}
+    ${['rounded','speech','square'].includes(r.shape) ? field('Corner roundness (px, blank = default)', `<input type="number" id="rfRadius" value="${r.radius>=0?r.radius:''}" min="0" max="60" step="1" placeholder="default" style="width:100%">`) : ''}
+  `)}
+  ${subHead('Name')}
+  ${grid(3, `
+    ${field('Font', fontInput('rfNameFont', r.nameFont, 'Same as message'))}
+    ${field('Size (px, 0 = same as message)', numInput('rfNameSize', r.nameSize||0, 0, 72, 1))}
+    ${field('Weight', selectInput('rfNameWeight', FONT_WEIGHTS, r.nameWeight||800))}
+    <div>${checkInput('rfNameItalic', r.nameItalic, 'Italic')}</div>
+    ${field('Letter case', selectInput('rfNameCase', TRANSFORMS, r.nameTransform||'none'))}
+  `)}
+  ${subHead('Message')}
+  ${grid(3, `
+    ${field('Font', fontInput('rfFont', r.font, 'Segoe UI'))}
+    ${field('Size (px)', numInput('rfFontSize', r.fontSize, 8, 72, 1))}
+    ${field('Weight', selectInput('rfFontWeight', FONT_WEIGHTS, r.fontWeight))}
+    <div>${checkInput('rfItalic', r.italic, 'Italic')}</div>
+    ${field('Letter case', selectInput('rfMsgCase', TRANSFORMS, r.msgTransform||'none'))}
+  `)}
+  <div class="hint">Type to search the font list, or type the name of any font installed on this PC.</div>
+  <div class="row mt" style="gap:14px;flex-wrap:wrap;align-items:end">
     ${checkInput('rfGlow', r.glow, 'Glow')}
     ${field('Glow colour', colorInput('rfGlowColor', r.glowColor))}
     ${field('Glow size', numInput('rfGlowSize', r.glowSize, 0, 40, 1))}
   </div>
-  <div class="row mt" style="gap:14px;flex-wrap:wrap;align-items:center">
-    ${checkInput('rfBadge', r.badge, 'Show badge icon')}
-    ${field('Badge icon (emoji or text)', `<input type="text" id="rfBadgeIcon" value="${esc(r.badgeIcon||'')}" style="width:70px">`)}
+  <div class="row mt" style="gap:14px;flex-wrap:wrap;align-items:end">
+    ${checkInput('rfBadge', r.badge, 'Show SPARK role icon')}
+    ${field('Icon (emoji or text)', `<input type="text" id="rfBadgeIcon" value="${esc(r.badgeIcon||'')}" style="width:70px">`)}
     ${field('Custom image (overrides text)', `<span class="row" style="gap:6px;align-items:center">
-      ${r.badgeImage?`<img src="${r.badgeImage}" style="height:24px;width:24px;object-fit:contain;border-radius:4px;background:rgba(255,255,255,.08)">`:''}
+      ${r.badgeImage?`<img src="${esc(r.badgeImage)}" style="height:24px;width:24px;object-fit:contain;border-radius:4px;background:rgba(255,255,255,.08)">`:''}
       <button class="btn-sm btn-ghost" id="rfBadgeImgPick">${r.badgeImage?'Change…':'Pick image…'}</button>
       ${r.badgeImage?`<button class="btn-sm btn-ghost" id="rfBadgeImgClear" title="Remove custom image">✕</button>`:''}
     </span>`)}
   </div>
-  <div class="hint">Badge image: square PNG with transparency works best: <b>64×64 to 128×128 px, under 100&nbsp;KB</b> (hard cap 300&nbsp;KB). It renders at chat-text height (~18&nbsp;px), so bigger files just waste space.</div>`;
+  <div class="hint">Icon image: square PNG with transparency works best: <b>64×64 to 128×128 px, under 100&nbsp;KB</b> (hard cap 300&nbsp;KB). It renders at chat-text height (~18&nbsp;px), so bigger files just waste space.</div>`;
 }
 function rebuildRoleSection(){
   const el = $('chRoleSection'); if(!el) return;
@@ -269,40 +509,75 @@ function rebuildRoleSection(){
   wireRoleSection();
 }
 function wireRoleSection(){
-  const r = cfg.roles[activeRole];
+  const r = activeStyle();
+  const isV = isViewerKey(activeRole);
+  // A viewer's own style is not part of any preset, so editing it leaves the preset picker alone.
+  const st = { style: !isV };
   document.querySelectorAll('.chRoleBtn').forEach(btn=>{
-    btn.addEventListener('click', ()=>{ activeRole=btn.dataset.role; rebuildRoleSection(); });
+    btn.addEventListener('click', ()=>{ activeRole = btn.dataset.role; rebuildRoleSection(); });
+  });
+  on('rfAddViewer', 'click', async ()=>{
+    const raw = ((await uiPrompt('Twitch username to give their own style:'))||'').trim().replace(/^@/,'').toLowerCase();
+    if(!raw) return;
+    if(!/^[a-z0-9_]{2,25}$/.test(raw)){ uiAlert('That does not look like a Twitch username. Use letters, numbers and underscores only.'); return; }
+    if(!cfg.viewers) cfg.viewers = {};
+    if(!cfg.viewers[raw]) cfg.viewers[raw] = viewerStyleFrom(cfg);
+    activeRole = 'v:' + raw;
+    persist(); rebuildRoleSection();
+  });
+  on('rfDelViewer', 'click', ()=>{
+    const login = activeRole.slice(2);
+    const saved = cfg.viewers[login];
+    delete cfg.viewers[login];
+    activeRole = 'everyone';
+    persist(); rebuildRoleSection();
+    undoToast(`Removed the style for @${login}.`, { onUndo: ()=>{ cfg.viewers[login] = saved; activeRole = 'v:'+login; persist(); rebuildRoleSection(); } });
   });
   const userColorInput = $('rfUserColor');
   if(userColorInput) userColorInput.disabled = r.usernameColor==='auto';
   on('rfUserAuto','change', e=>{
     r.usernameColor = e.target.checked ? 'auto' : ($('rfUserColor')?.value||'#ffc83d');
     if(userColorInput) userColorInput.disabled = e.target.checked;
-    markCustom(); persist();
+    if(!isV) markCustom();
+    persist();
   });
-  on('rfUserColor','input', e=>{ if(!$('rfUserAuto').checked){ r.usernameColor=e.target.value; markCustom(); persist(); } });
-  on('rfTextColor','input', e=>{ r.textColor=e.target.value; markCustom(); persist(); });
-  on('rfBgColor','input', e=>{ r.bgColor=e.target.value; markCustom(); persist(); });
-  on('rfBgOpacity','input', e=>{ r.bgOpacity=parseFloat(e.target.value); markCustom(); persist(); });
-  on('rfBorderColor','input', e=>{ r.borderColor=e.target.value; markCustom(); persist(); });
-  on('rfBorderWidth','input', e=>{ r.borderWidth=parseInt(e.target.value)||0; markCustom(); persist(); });
-  on('rfShape','change', e=>{ r.shape=e.target.value; markCustom(); persist(); });
-  on('rfFont','change', e=>{ r.font=e.target.value; markCustom(); persist(); });
-  on('rfFontSize','input', e=>{ r.fontSize=parseInt(e.target.value)||15; markCustom(); persist(); });
-  on('rfFontWeight','change', e=>{ r.fontWeight=parseInt(e.target.value)||600; markCustom(); persist(); });
-  on('rfItalic','change', e=>{ r.italic=e.target.checked; markCustom(); persist(); });
-  on('rfGlow','change', e=>{ r.glow=e.target.checked; markCustom(); persist(); });
-  on('rfGlowColor','input', e=>{ r.glowColor=e.target.value; markCustom(); persist(); });
-  on('rfGlowSize','input', e=>{ r.glowSize=parseInt(e.target.value)||0; markCustom(); persist(); });
-  on('rfBadge','change', e=>{ r.badge=e.target.checked; markCustom(); persist(); });
-  on('rfBadgeIcon','input', e=>{ r.badgeIcon=e.target.value; markCustom(); persist(); });
+  on('rfUserColor','input', e=>{ if(!$('rfUserAuto').checked){ r.usernameColor=e.target.value; if(!isV) markCustom(); persist(); } });
+  bind('rfTextColor', r, 'textColor', 'color', st);
+  bind('rfBgColor', r, 'bgColor', 'color', st);
+  bind('rfBgOpacity', r, 'bgOpacity', 'float', st);
+  bind('rfBorderColor', r, 'borderColor', 'color', st);
+  bind('rfBorderWidth', r, 'borderWidth', 'int', st);
+  bind('rfShape', r, 'shape', 'select', { ...st, after: rebuildRoleSection });
+  bind('rfTail', r, 'tail', 'select', st);
+  on('rfRadius', 'input', e=>{
+    const v = e.target.value.trim();
+    const n = parseInt(v, 10);
+    r.radius = v==='' || !Number.isFinite(n) ? -1 : Math.max(0, n);
+    if(!isV) markCustom();
+    persist();
+  });
+  bind('rfNameFont', r, 'nameFont', 'font', st);
+  bind('rfNameSize', r, 'nameSize', 'int', st);
+  bind('rfNameWeight', r, 'nameWeight', 'int', st);
+  bind('rfNameItalic', r, 'nameItalic', 'check', st);
+  bind('rfNameCase', r, 'nameTransform', 'select', st);
+  bind('rfFont', r, 'font', 'font', st);
+  bind('rfFontSize', r, 'fontSize', 'int', st);
+  bind('rfFontWeight', r, 'fontWeight', 'int', st);
+  bind('rfItalic', r, 'italic', 'check', st);
+  bind('rfMsgCase', r, 'msgTransform', 'select', st);
+  bind('rfGlow', r, 'glow', 'check', st);
+  bind('rfGlowColor', r, 'glowColor', 'color', st);
+  bind('rfGlowSize', r, 'glowSize', 'int', st);
+  bind('rfBadge', r, 'badge', 'check', st);
+  bind('rfBadgeIcon', r, 'badgeIcon', 'text', st);
   on('rfBadgeImgPick','click', async()=>{
     try{
       const f = await dialog.open({ multiple:false, filters:[{name:'Images',extensions:['png','jpg','jpeg','gif','webp']}] });
       if(!f) return;
       const bytes = await window.__TAURI__.fs.readFile(f);
       if(bytes.length > 300*1024){
-        alert('That image is '+Math.round(bytes.length/1024)+' KB, which is too big for a chat badge.\n\nRecommended: square PNG, 64×64 to 128×128 px, under 100 KB (max 300 KB).');
+        uiAlert('That image is '+Math.round(bytes.length/1024)+' KB, which is too big for a chat badge.\n\nRecommended: square PNG, 64×64 to 128×128 px, under 100 KB (max 300 KB).');
         return;
       }
       let bin = '';
@@ -311,10 +586,11 @@ function wireRoleSection(){
       const mime = ext==='jpg'||ext==='jpeg' ? 'image/jpeg' : ext==='gif' ? 'image/gif' : ext==='webp' ? 'image/webp' : 'image/png';
       r.badgeImage = 'data:'+mime+';base64,'+btoa(bin);
       r.badge = true;
-      markCustom(); persist(); rebuildRoleSection();
-    }catch(e){ alert('Could not load image: '+(e&&e.message)); }
+      if(!isV) markCustom();
+      persist(); rebuildRoleSection();
+    }catch(e){ uiAlert('Could not load image: '+(e&&e.message)); }
   });
-  on('rfBadgeImgClear','click', ()=>{ r.badgeImage=''; markCustom(); persist(); rebuildRoleSection(); });
+  on('rfBadgeImgClear','click', ()=>{ r.badgeImage=''; if(!isV) markCustom(); persist(); rebuildRoleSection(); });
 }
 
 // ── Follow / Sub alerts ─────────────────────────────────────────────────────
@@ -333,7 +609,7 @@ function alertCardHtml(kind, prefix){
       ${field('Shape', selectInput(prefix+'Shape', SHAPES.filter(s=>s!=='none').map(s=>({v:s,l:SHAPE_LABELS[s]})), a.shape))}
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:8px;margin-top:10px">
-      ${field('Font', selectInput(prefix+'Font', fontChoices(), a.font))}
+      ${field('Font', fontInput(prefix+'Font', a.font, 'Segoe UI'))}
       ${field('Font size', numInput(prefix+'Fs', a.fontSize, 10, 32, 1))}
       ${field('Font weight', selectInput(prefix+'Fw', FONT_WEIGHTS, a.fontWeight))}
       ${field('Duration (sec)', numInput(prefix+'Dur', a.duration, 1, 60, 1))}
@@ -345,7 +621,7 @@ function alertCardHtml(kind, prefix){
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">
       ${field('Entry animation', selectInput(prefix+'Anim', ANIMS.map(x=>({v:x,l:ANIM_LABELS[x]})), a.animIn))}
-      ${a.animIn==='slide' ? field('Entry direction', selectInput(prefix+'Dir', DIRS.map(x=>({v:x,l:x[0].toUpperCase()+x.slice(1)})), a.animInDir)) : ''}
+      ${DIRECTIONAL_ANIMS.includes(a.animIn) ? field('Entry direction', selectInput(prefix+'Dir', animDirOptions(a.animIn), a.animInDir)) : ''}
     </div>
     <div class="row mt"><button class="btn-sm" id="${prefix}PickSfx">SFX…</button><span id="${prefix}SfxName" class="hint">${a.sound?a.sound.split(/[\\/]/).pop():'No file'}</span><button class="btn-sm btn-ghost" id="${prefix}ClearSfx">Clear</button></div>
   </div>`;
@@ -363,14 +639,19 @@ function wireAlertCard(kind, prefix){
   on(prefix+'Bg','input', e=>{ a.bgColor=e.target.value; markCustom(); persist(); });
   on(prefix+'Txt','input', e=>{ a.textColor=e.target.value; markCustom(); persist(); });
   on(prefix+'Shape','change', e=>{ a.shape=e.target.value; markCustom(); persist(); });
-  on(prefix+'Font','change', e=>{ a.font=e.target.value; markCustom(); persist(); });
+  on(prefix+'Font','change', e=>{ a.font=e.target.value.trim(); markCustom(); persist(); });
   on(prefix+'Fs','input', e=>{ a.fontSize=parseInt(e.target.value)||16; markCustom(); persist(); });
   on(prefix+'Fw','change', e=>{ a.fontWeight=parseInt(e.target.value)||800; markCustom(); persist(); });
   on(prefix+'Dur','input', e=>{ a.duration=parseInt(e.target.value)||6; markCustom(); persist(); });
   on(prefix+'Glow','change', e=>{ a.glow=e.target.checked; markCustom(); persist(); });
   on(prefix+'GlowColor','input', e=>{ a.glowColor=e.target.value; markCustom(); persist(); });
   on(prefix+'GlowSize','input', e=>{ a.glowSize=parseInt(e.target.value)||0; markCustom(); persist(); });
-  on(prefix+'Anim','change', e=>{ a.animIn=e.target.value; markCustom(); persist(); rebuildAlertCard(kind, prefix); });
+  on(prefix+'Anim','change', e=>{
+    a.animIn=e.target.value;
+    const opts = animDirOptions(a.animIn).map(o=>o.v);
+    if(DIRECTIONAL_ANIMS.includes(a.animIn) && !opts.includes(a.animInDir)) a.animInDir = opts[0];
+    markCustom(); persist(); rebuildAlertCard(kind, prefix);
+  });
   on(prefix+'Dir','change', e=>{ a.animInDir=e.target.value; markCustom(); persist(); });
   on(prefix+'PickSfx','click', async()=>{
     const f=await dialog.open({multiple:false,filters:[{name:'Audio',extensions:['mp3','wav','ogg','m4a']}]});
@@ -380,13 +661,16 @@ function wireAlertCard(kind, prefix){
 }
 
 // ── Live chat log (in-app, verification + quick-ignore) ────────────────────
+const HELD_LABELS = { command:'hidden: command', bot:'hidden: bot', hidden:'hidden', new:'held: new chatter' };
 function renderLiveLog(){
   const el = $('chLiveLog'); if(!el) return;
   const count = $('chLiveCount'); if(count) count.textContent = liveLog.length;
   if(!liveLog.length){ el.innerHTML='<div class="hint">Waiting for chat…</div>'; return; }
-  el.innerHTML = liveLog.slice().reverse().map(m=>`
-    <div style="display:flex;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid var(--row-line);font-size:.82rem;${m.ignored?'opacity:.4':''}">
-      <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><b>${esc(m.display)}</b>: ${esc(m.message)}</span>
+  el.innerHTML = liveLog.map((m,i)=>({m,i})).reverse().map(({m,i})=>`
+    <div style="display:flex;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid var(--row-line);font-size:.82rem">
+      <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;${m.ignored||m.held?'opacity:.5':''}"><b>${esc(m.display)}</b>: ${esc(m.message)}</span>
+      ${m.held?`<span class="tag">${esc(HELD_LABELS[m.held]||m.held)}</span>`:''}
+      ${m.held==='new'?`<button class="btn-sm btn-ghost" data-letthrough="${i}" style="padding:2px 6px;font-size:.7rem">Let through</button>`:''}
       ${m.ignored?'<span class="tag">ignored</span>':`<button class="btn-sm btn-ghost" data-ignoreuser="${esc(m.username)}" style="padding:2px 6px;font-size:.7rem">Ignore</button>`}
     </div>`).join('');
   el.querySelectorAll('[data-ignoreuser]').forEach(btn=>{
@@ -394,20 +678,51 @@ function renderLiveLog(){
       addIgnore(btn.dataset.ignoreuser); // global list — fires spark-ignorelist, which re-renders the log
     });
   });
+  el.querySelectorAll('[data-letthrough]').forEach(btn=>{
+    btn.addEventListener('click', ()=>letThrough(liveLog[Number(btn.dataset.letthrough)]));
+  });
+}
+
+// Trusts this person from now on and sends every message of theirs that was held.
+function letThrough(entry){
+  if(!entry || !entry.ev) return;
+  const uid = entry.ev.user_id;
+  if(uid && cfg.trustSeen) delete cfg.trustSeen[uid];
+  saveOnly();
+  liveLog.forEach(m=>{
+    if(m.held==='new' && m.ev && m.ev.user_id===uid){
+      m.held = '';
+      invoke('chat_overlay_message', { event: m.ev });
+    }
+  });
+  renderLiveLog();
 }
 
 // ── Assemble left column ────────────────────────────────────────────────────
 function buildLeft(){
   const el = $('chatLeft'); if(!el) return;
   el.innerHTML = `
+    <datalist id="chFontList">${fontChoices().map(o=>`<option value="${esc(o.v)}"></option>`).join('')}</datalist>
     ${presetPickerHtml()}
     <div class="card">
-      <h2>Layout &amp; Background</h2>
-      <div id="chLayoutSection">${layoutSectionHtml()}</div>
+      <h2>Look</h2>
+      <div id="chLookSection">${lookSectionHtml()}</div>
     </div>
     <div class="card">
-      <h2>Role Styles</h2>
+      <h2>Motion</h2>
+      <div id="chMotionSection">${motionSectionHtml()}</div>
+    </div>
+    <div class="card">
+      <h2>Emotes &amp; Badges</h2>
+      <div id="chEmoteSection">${emoteSectionHtml()}</div>
+    </div>
+    <div class="card">
+      <h2>Role &amp; Viewer Styles</h2>
       <div id="chRoleSection">${roleSectionHtml()}</div>
+    </div>
+    <div class="card">
+      <h2>Filters</h2>
+      <div id="chFilterSection">${filterSectionHtml()}</div>
     </div>
     ${alertCardHtml('follow','afFollow')}
     ${alertCardHtml('sub','afSub')}
@@ -418,11 +733,15 @@ function buildLeft(){
     </div>
   `;
   wirePresetPicker();
-  wireLayoutSection();
+  wireLookSection();
+  wireMotionSection();
+  wireEmoteSection();
   wireRoleSection();
+  wireFilterSection();
   wireAlertCard('follow','afFollow');
   wireAlertCard('sub','afSub');
   renderLiveLog();
+  renderAssetStatus();
   renderOverlayBar('chOverlayMode','chOverlayUrl','chCopyUrl','chat',store.overlayUrls);
 }
 
@@ -431,14 +750,64 @@ function playSfx(path){
   playAudioFile(path);
 }
 
+function refreshBotLogin(force){
+  if(!force && Date.now() - botCheckedAt < 60000) return;
+  botCheckedAt = Date.now();
+  invoke('twitch_bot_status').then(b=>{
+    const next = b && b.connected ? lower(b.login) : '';
+    if(next !== botLogin){ botLogin = next; rebuildFilterSection(); }
+  }).catch(()=>{});
+}
+
+// Why a message stays off the overlay, or '' to show it.
+function holdReason(d, uname, isFollower){
+  const f = cfg.filters || {};
+  const msg = String(d.message||'');
+  if(f.hideCommands && /^\s*!\S/.test(msg)) return 'command';
+  if(f.hideBot){
+    if(!botLogin) refreshBotLogin();
+    if(botLogin && uname === botLogin) return 'bot';
+  }
+  if(f.hideNames){
+    const names = String(f.hideNames).split(/[\s,]+/).map(x=>x.replace(/^@/,'').toLowerCase()).filter(Boolean);
+    if(names.includes(uname)) return 'hidden';
+  }
+  const uid = d.user_id;
+  if(!uid || String(uid).startsWith('test-')) return '';
+  if(!cfg.trustSeen) cfg.trustSeen = {};
+  // Twitch marks the first message a person ever sends in the channel.
+  if(d.first_msg && !(uid in cfg.trustSeen)){ cfg.trustSeen[uid] = Date.now(); saveOnly(); }
+  const hours = Number(f.trustHours)||0;
+  if(hours <= 0) return '';
+  if(d.is_broadcaster || d.is_mod || d.is_vip) return '';
+  if(f.trustSubs && d.is_sub) return '';
+  if(f.trustFollowers && isFollower) return '';
+  const at = cfg.trustSeen[uid];
+  return at && Date.now() - at < hours*3600*1000 ? 'new' : '';
+}
+
+function lookupPronoun(login){
+  if(pronounCache.size > 5000) pronounCache.clear();
+  pronounCache.set(login, null);
+  invoke('chat_pronoun', { login }).then(text=>{
+    pronounCache.set(login, text || '');
+    if(pronounError){ pronounError = ''; const el = $('chPronErr'); if(el) el.textContent = ''; }
+    if(text) invoke('chat_overlay_message', { event:{ type:'chat-pronoun', login, text } });
+  }).catch(err=>{
+    pronounCache.set(login, '');
+    pronounError = String((err && err.message) || err);
+    const el = $('chPronErr'); if(el) el.textContent = 'Pronoun lookup failed: ' + pronounError;
+  });
+}
+
 async function chatHandler(e){
   const d = e.detail;
   const uname = lower(d.username);
   const ignored = isIgnored(uname);
-  liveLog.push({ username:d.username, display:d.display||d.username, message:d.message, ignored });
+  const entry = { username:d.username, display:d.display||d.username, message:d.message, ignored, held:'' };
+  liveLog.push(entry);
   if(liveLog.length>30) liveLog = liveLog.slice(-30); // keep the log light — last 30 only
-  renderLiveLog();
-  if(ignored) return;
+  if(ignored){ renderLiveLog(); return; }
   // Forward IMMEDIATELY — never await an API call here, or messages can reach
   // the overlay out of order. Follower status comes from the persistent cache;
   // on a miss we forward with the default style and warm the cache in the
@@ -450,11 +819,27 @@ async function chatHandler(e){
     if(c !== undefined) isFollower = c;
     else checkFollower(d.user_id); // fire-and-forget — styles their next message
   }
-  invoke('chat_overlay_message', { event: {
+  const ev = {
     type:'message', username:d.username, display:d.display, message:d.message,
     is_mod:d.is_mod, is_sub:d.is_sub, is_vip:d.is_vip, is_broadcaster:d.is_broadcaster,
     is_follower:isFollower, color:d.color, emotes:d.emotes||'',
-  }});
+    msg_id:d.msg_id||'', user_id:d.user_id||'', action:!!d.action,
+    badges:d.badges||'', first_msg:!!d.first_msg, gigantified:!!d.gigantified, gifs:d.gifs||'',
+    reply_name:d.reply_name||'', reply_login:d.reply_login||'', reply_body:d.reply_body||'',
+  };
+  entry.ev = ev;
+  entry.held = holdReason(d, uname, isFollower);
+  // Pronouns already known go with the message; unknown ones are looked up
+  // and filled in on screen when the answer comes back.
+  const wantPronouns = (cfg.layout.pronouns && cfg.layout.pronouns.show) || diyWants('pronouns');
+  if(wantPronouns && uname && (!entry.held || entry.held==='new')){
+    const p = pronounCache.get(uname);
+    if(p) ev.pronoun = p;
+    else if(p === undefined) lookupPronoun(uname);
+  }
+  renderLiveLog();
+  if(entry.held) return;
+  invoke('chat_overlay_message', { event: ev });
 }
 
 function goalHandler(e){
@@ -462,7 +847,7 @@ function goalHandler(e){
   if(d.kind==='follow'){
     // New follower — flip the cache immediately so their chat
     // styling updates without waiting for a fresh API check
-    if(d.user_id) setCachedFollower(d.user_id, true);
+    if(d.user_id && !String(d.user_id).startsWith('test-')) setCachedFollower(d.user_id, true);
     if(cfg.alerts.follow.enabled===false) return;
     invoke('chat_overlay_alert', { event:{ type:'alert', kind:'follow', name:d.user_name } });
     playSfx(cfg.alerts.follow.sound);
@@ -478,16 +863,54 @@ function goalHandler(e){
   }
 }
 
+// True when any D.I.Y chat widget has this Chat extra switched on.
+function diyWants(key){
+  const list = (store.diy && Array.isArray(store.diy.widgets)) ? store.diy.widgets : [];
+  return list.some(w=>w && w.type==='chat' && w.extras && w.extras[key]);
+}
+function wantedSources(){
+  const em = cfg.layout.emotes || {};
+  const diy = diyWants('thirdParty');
+  return { seventv: !!em.seventv || diy, bttv: !!em.bttv || diy, ffz: !!em.ffz || diy, badges: true };
+}
+let lastSourcesKey = '';
+
+function refetchAssetsSoon(){ clearTimeout(assetsTimer); assetsTimer = setTimeout(fetchEmotes, 700); }
+
+function renderAssetStatus(){
+  const el = $('chAssetStatus'); if(!el) return;
+  if(!assetStatus){ el.textContent = 'Loads once Twitch is connected.'; return; }
+  if(assetStatus.loading){ el.textContent = 'Loading…'; return; }
+  if(assetStatus.msg){ el.textContent = assetStatus.msg; return; }
+  const errs = assetStatus.errors || [];
+  el.innerHTML = `Loaded ${assetStatus.count} 7TV/BTTV/FFZ emotes and badges for ${assetStatus.badges} badge types.`
+    + (errs.length ? `<br><span style="color:var(--danger,#ff6b6b)">Could not load: ${errs.map(esc).join('; ')}</span>` : '');
+}
+
+// Twitch, 7TV, BTTV and FFZ emotes plus Twitch's badge images, all handed to
+// the overlay in one go. Each outside service loads on its own, so one being
+// down only shows up as a line in the status, not a broken overlay.
 async function fetchEmotes(){
-  if(!store.twitch.userId) return;
+  if(!store.twitch.userId){ assetStatus = { msg:'Connect Twitch first.' }; renderAssetStatus(); return; }
+  assetStatus = { loading:true }; renderAssetStatus();
+  const [ch, gl] = await Promise.all([
+    invoke('twitch_get_channel_emotes', { broadcasterId: store.twitch.userId }).catch(()=>({emotes:[]})),
+    invoke('twitch_get_global_emotes').catch(()=>({emotes:[]})),
+  ]);
+  const twitch = [...(gl.emotes||[]), ...(ch.emotes||[])].filter(e=>e.name && e.url);
+  const sources = wantedSources();
+  lastSourcesKey = JSON.stringify(sources);
+  let extra = { emotes:{}, badges:{}, errors:[] };
   try{
-    const [ch, gl] = await Promise.all([
-      invoke('twitch_get_channel_emotes', { broadcasterId: store.twitch.userId }).catch(()=>({emotes:[]})),
-      invoke('twitch_get_global_emotes').catch(()=>({emotes:[]})),
-    ]);
-    const merged = [...(gl.emotes||[]), ...(ch.emotes||[])].filter(e=>e.name && e.url);
-    invoke('chat_overlay_emotes', { emotes: merged });
-  }catch(e){}
+    extra = await invoke('twitch_chat_assets', { broadcasterId: store.twitch.userId, sources });
+  }catch(err){ extra.errors = [String((err && err.message) || err)]; }
+  invoke('chat_overlay_assets', { assets: { twitch, emotes: extra.emotes||{}, badges: extra.badges||{} } }).catch(()=>{});
+  assetStatus = {
+    count: Object.keys(extra.emotes||{}).length,
+    badges: Object.keys(extra.badges||{}).length,
+    errors: extra.errors||[],
+  };
+  renderAssetStatus();
 }
 
 // ── Init ─────────────────────────────────────────────────────────────────────
@@ -505,6 +928,14 @@ export async function initChat(){
   });
   if(!cfg.preset) cfg.preset = 'Custom';
   if(!cfg.customPresets || typeof cfg.customPresets !== 'object') cfg.customPresets = saved.customPresets || {};
+  // Viewer styles saved by an older version get any settings added since.
+  const vs = {};
+  Object.keys(cfg.viewers||{}).forEach(k=>{ vs[k] = deepMerge(defaultCfg().roles.everyone, cfg.viewers[k]||{}); });
+  cfg.viewers = vs;
+  // First-message times older than the longest wait are no longer needed.
+  const ts = {}, cutoff = Date.now() - 8*24*3600*1000;
+  Object.entries(cfg.trustSeen||{}).forEach(([k,v])=>{ if(Number(v) > cutoff) ts[k] = Number(v); });
+  cfg.trustSeen = ts;
 
   buildLeft();
 
@@ -524,8 +955,12 @@ export async function initChat(){
 
   pushNow(); // seed the overlay snapshot so a freshly opened browser source shows current styling immediately
 
-  if(store.twitch.connected) fetchEmotes();
-  window.addEventListener('spark-twitch-status', e=>{ if(e.detail?.connected) fetchEmotes(); });
+  if(store.twitch.connected){ fetchEmotes(); refreshBotLogin(true); }
+  window.addEventListener('spark-twitch-status', e=>{ if(e.detail?.connected){ fetchEmotes(); refreshBotLogin(true); } });
   window.addEventListener('spark-chat', chatHandler);
+  // A D.I.Y widget switched outside emotes on or off: load them if that changed what is needed.
+  window.addEventListener('spark-diy-extras', ()=>{
+    if(store.twitch.connected && JSON.stringify(wantedSources()) !== lastSourcesKey) refetchAssetsSoon();
+  });
   window.addEventListener('spark-goal', goalHandler);
 }

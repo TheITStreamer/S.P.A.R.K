@@ -12,11 +12,14 @@ export function drawGoalBar(ctx, w, h, bar) {
   ctx.clearRect(0,0,w,h);
 
   // ── Theme colours ──────────────────────────────────────────────────────────
-  const bgCol     = bar.bgColor     || '#1a1230';
+  // A colour saved as an app theme variable (var(--...)) means nothing on an
+  // overlay page, so it falls back to the default like an empty one.
+  const real = v => (v && !/^var\(/.test(String(v))) ? v : '';
+  const bgCol     = real(bar.bgColor)     || '#1a1230';
   const borderCol = bar.borderColor || '#3a315e';
   const fillCol   = bar.fillColor   || '#ffc83d';
   const fill2Col  = bar.fillColor2  || '#ff9f43';
-  const textCol   = bar.textColor   || '#ffffff';
+  const textCol   = real(bar.textColor)   || '#ffffff';
   const font      = bar.font        || 'Segoe UI';
 
   // ── Container ──────────────────────────────────────────────────────────────

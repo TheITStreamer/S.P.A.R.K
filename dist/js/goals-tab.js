@@ -17,7 +17,7 @@ const DEFAULT_EMOJIS = ['🎉','🎊','✨','🥳','⭐','🎈','🎆','🎇'];
 // Themes: each has bgColor, borderColor, fillColor, fillColor2, textColor
 const THEMES = {
   'Gold':    { bgColor:'#1a1230', borderColor:'#ffc83d', fillColor:'#ffc83d', fillColor2:'#ff9f43', textColor:'#ffffff' },
-  'Neon Green': { bgColor:'#0d1a0d', borderColor:'#3ddc97', fillColor:'#3ddc97', fillColor2:'#00ff88', textColor:'var(--ok-ink)' },
+  'Neon Green': { bgColor:'#0d1a0d', borderColor:'#3ddc97', fillColor:'#3ddc97', fillColor2:'#00ff88', textColor:'#caffbf' },
   'Twitch':  { bgColor:'#1a0d2e', borderColor:'#9146ff', fillColor:'#9146ff', fillColor2:'#bf94ff', textColor:'#ffffff' },
   'Ocean':   { bgColor:'#0a1628', borderColor:'#4cc3ff', fillColor:'#0096c7', fillColor2:'#4cc3ff', textColor:'#90e0ef' },
   'Sunset':  { bgColor:'#1a0d0d', borderColor:'#ff5d73', fillColor:'#ff5d73', fillColor2:'#ffc83d', textColor:'#ffffff' },
@@ -105,6 +105,8 @@ function celebrate(bar){
 window.addEventListener('spark-goal', e=>{
   if(!toolEnabled('goals')) return;
   const d=e.detail;
+  // Simulated events leave saved totals alone unless asked to count.
+  if(d && d._test) return;
   bars.forEach(bar=>{
     if(!bar.active) return;
     if(bar.source==='follower' && d.kind==='follow') addProgress(bar, d.amount||1);
@@ -269,7 +271,7 @@ function openEditor(bar){
 
       <div id="ge-custom-colours" style="display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-bottom:12px">
         <div><label style="font-size:.72rem">Background</label><input id="ge-bg"     type="color" value="${bar.bgColor||'#1a1230'}" style="width:46px;height:30px;border:none;background:none;cursor:pointer"></div>
-        <div><label style="font-size:.72rem">Border</label><input id="ge-border" type="color" value="${bar.borderColor||'var(--line)'}" style="width:46px;height:30px;border:none;background:none;cursor:pointer"></div>
+        <div><label style="font-size:.72rem">Border</label><input id="ge-border" type="color" value="${bar.borderColor||'#3a315e'}" style="width:46px;height:30px;border:none;background:none;cursor:pointer"></div>
         <div><label style="font-size:.72rem">Fill</label><input id="ge-fill"   type="color" value="${bar.fillColor||'#ffc83d'}" style="width:46px;height:30px;border:none;background:none;cursor:pointer"></div>
         <div><label style="font-size:.72rem">Fill 2</label><input id="ge-fill2"  type="color" value="${bar.fillColor2||'#ff9f43'}" style="width:46px;height:30px;border:none;background:none;cursor:pointer"></div>
         <div><label style="font-size:.72rem">Text</label><input id="ge-text"   type="color" value="${bar.textColor||'#ffffff'}" style="width:46px;height:30px;border:none;background:none;cursor:pointer"></div>

@@ -9,6 +9,7 @@ import {
 } from './credits-defaults.js';
 import { playSound as playAudioFile } from './audio.js';
 import { fontChoices } from './fonts.js';
+import { uiAlert, uiConfirm, uiPrompt, undoToast, toast } from './ui.js';
 
 const { invoke } = window.__TAURI__.core;
 const dialog = window.__TAURI__.dialog;
@@ -182,9 +183,9 @@ function wirePresetPicker(){
     btn.addEventListener('click', ()=>applyCustomPreset(btn.dataset.custompreset));
   });
   document.querySelectorAll('.crCustomPresetDel').forEach(btn=>{
-    btn.addEventListener('click', e=>{
+    btn.addEventListener('click', async e=>{
       e.stopPropagation();
-      if(confirm(`Delete saved preset "${btn.dataset.delpreset}"?`)) deleteCustomPreset(btn.dataset.delpreset);
+      if(await uiConfirm(`Delete saved preset "${btn.dataset.delpreset}"?`, { okText:'Delete', danger:true })) deleteCustomPreset(btn.dataset.delpreset);
     });
   });
   on('crSaveCustomPreset','click', saveCustomPreset);
@@ -204,8 +205,8 @@ function styleOnlyPatch(){
     sections,
   };
 }
-function saveCustomPreset(){
-  const name = (prompt('Name this preset:')||'').trim();
+async function saveCustomPreset(){
+  const name = ((await uiPrompt('Name this preset:'))||'').trim();
   if(!name) return;
   if(!cfg.customPresets) cfg.customPresets = {};
   cfg.customPresets[name] = styleOnlyPatch();
@@ -585,6 +586,8 @@ async function fetchAvatar(userId){
 
 async function chatHandler(e){
   const d = e.detail;
+  // Simulated chat does not add names to the credits roll.
+  if(d && d._test) return;
   const uname = lower(d.username);
   if(!uname) return;
   if(ignoreList().includes(uname) || (cfg.excludeList||[]).map(lower).includes(uname)) return;
