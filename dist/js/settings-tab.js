@@ -6,6 +6,7 @@ import * as prof from './profiles.js';
 import { THEMES, applyTheme, currentTheme } from './theme.js';
 import * as fonts from './fonts.js';
 import { uiAlert, uiConfirm, uiPrompt, undoToast, toast } from './ui.js';
+import { buildManual } from './command-manual.js';
 
 const { invoke } = window.__TAURI__.core;
 
@@ -196,6 +197,16 @@ export async function initSettings(){
     <span class="ok" id="settToolsOk" style="display:none">Saved!</span>
   </div>
   <div class="card">
+    <h2>Command Manual</h2>
+    <div class="hint" style="margin-bottom:10px">Copies a list of every chat command, your own included, ready to paste into Discord. Commands are grouped by who can use them, so your mods have a cheat sheet too.</div>
+    <label class="checkrow"><input type="radio" name="settManualWhich" value="enabled" checked> Only commands that are switched on</label>
+    <label class="checkrow"><input type="radio" name="settManualWhich" value="all"> All commands</label>
+    <button class="btn-sm btn-gold mt" id="settManualCopy">Copy Manual</button>
+    <div id="settManualParts" class="row mt" style="flex-wrap:wrap;gap:6px;display:none"></div>
+    <div class="hint" id="settManualMsg" style="margin-top:6px"></div>
+    <div class="hint" style="margin-top:6px">Add a <strong>What it does</strong> line to your own commands in the Commands tab and it shows up here.</div>
+  </div>
+  <div class="card">
     <h2>Bot / User Ignore List</h2>
     <div class="hint" style="margin-bottom:8px">One username per line. These users are ignored everywhere: chat overlay, credits, and any future tools. Great for bots like Nightbot or StreamElements. The Chat tab's quick-Ignore button also adds to this list.</div>
     <textarea id="settIgnoreList" style="height:90px">${esc(ignoreList().join('\n'))}</textarea>
@@ -298,7 +309,47 @@ export async function initSettings(){
   });
 }
 
+// ── Command Manual card ───────────────────────────────────────────────────────
+function copyText(text, okMsg){
+  navigator.clipboard.writeText(text)
+    .then(() => toast(okMsg, 'ok', 3000))
+    .catch(e => toast('Could not copy: ' + (e && e.message ? e.message : e), 'err', 8000));
+}
+
+async function copyManual(){
+  const msg = $('settManualMsg'), partsBox = $('settManualParts');
+  const which = document.querySelector('input[name="settManualWhich"]:checked');
+  const enabledOnly = !which || which.value !== 'all';
+  partsBox.style.display = 'none'; partsBox.innerHTML = '';
+  let built;
+  try{
+    const data = await invoke('load_all_data');
+    built = buildManual(data, { enabledOnly, channel: store.twitch.login || '' });
+  }catch(e){
+    msg.className = 'warn';
+    msg.textContent = 'Could not build the manual: ' + (e && e.message ? e.message : e);
+    return;
+  }
+  msg.className = 'hint';
+  if(!built.count){ msg.textContent = 'There are no commands to list.'; return; }
+  if(built.parts.length === 1){
+    copyText(built.parts[0], 'Command Manual copied. Paste it into Discord.');
+    msg.textContent = `Copied ${built.count} commands.`;
+    return;
+  }
+  // Too long for one Discord message: one button per message.
+  msg.textContent = `${built.count} commands is too long for one Discord message, so it is split into ${built.parts.length}. Copy and paste them in order.`;
+  partsBox.innerHTML = built.parts.map((p, i) => `<button class="btn-sm" data-manual-part="${i}">Copy part ${i + 1} of ${built.parts.length}</button>`).join('');
+  partsBox.style.display = 'flex';
+  partsBox.querySelectorAll('[data-manual-part]').forEach(b => b.addEventListener('click', () => {
+    const i = Number(b.dataset.manualPart);
+    copyText(built.parts[i], `Part ${i + 1} copied.`);
+    b.textContent = `Part ${i + 1} copied ✓`;
+  }));
+}
+
 function wireSettingsEvents(){
+  $('settManualCopy')?.addEventListener('click', copyManual);
   $('settTwAuthBtn').addEventListener('click',startAuth);
   $('settTwLogout').addEventListener('click',doLogout);
   $('settReconnectChat').addEventListener('click',async()=>{

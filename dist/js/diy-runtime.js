@@ -162,7 +162,7 @@
           if (d.action) cls.push('msg-action');
           if (fx.motion) cls.push('fx-' + fx.motion);
           if (fx.f) cls.push('fx-f');
-          if (fx.quote) cls.push('fx-quote');
+          if (fx.quote) { cls.push('fx-quote'); body.html = FXL.italicizeQuotes(body.html, 'msg-quote'); }
           if (fx.emoji) cls.push('fx-emoji');
           if (fx.long) cls.push('fx-long');
           if (body.bigOnly) cls.push('big-emote');

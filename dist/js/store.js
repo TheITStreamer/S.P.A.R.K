@@ -14,6 +14,7 @@ export const store = {
   settings: {},
   broadcast: {},
   quotes: {},
+  dates: {},
   recaps: {},
   notes: {},
   twitch_tokens: {},
@@ -170,6 +171,7 @@ export const TOOL_DEFS = [
   { id:'counters',    label:'Counters' },
   { id:'commands',    label:'Commands' },
   { id:'quotes',      label:'Quotes' },
+  { id:'dates',       label:'Dates' },
 ];
 
 const TOOL_DEFAULT_MSG = {
@@ -183,6 +185,7 @@ const TOOL_DEFAULT_MSG = {
   counters:    'Counters are turned off right now.',
   commands:    'Commands are turned off right now.',
   quotes:      'Quotes are turned off right now.',
+  dates:       'Dates and countdowns are turned off right now.',
 };
 
 export function toolDefaultMsg(id){

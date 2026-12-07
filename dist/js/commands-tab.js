@@ -208,6 +208,7 @@ function newCommand(){
     name,
     aliases: [],
     enabled: true,
+    about: '',          // one line for the Command Manual
     permission: 'viewer',
     cooldown: 5,        // seconds, whole channel
     userCooldown: 0,    // seconds, per viewer
@@ -317,20 +318,28 @@ function buildAction(type){
 // two-action ones (!so, !raidthanks) can sit in the same pickable list.
 const STARTER_PACK = [
   { name:'!discord',   note:'Sends people to your Discord. Edit in your invite link.',
+    about:'Link to the Discord.',
     text:'Come hang out in the Discord: <put your invite link here>' },
   { name:'!socials',   note:'Your other links. Edit these in.',
+    about:'Links to everywhere else you can find the stream.',
     text:'Find {channel} everywhere: <put your links here>' },
   { name:'!lurk',      note:'A friendly reply for people going quiet.',
+    about:'Let the streamer know you are lurking.',
     text:'Thanks for the lurk, {user}! Enjoy your background noise.' },
   { name:'!uptime',    note:'How long you have been live.',
+    about:'How long the stream has been live.',
     text:'{channel} has been live for {uptime}.' },
   { name:'!followage', note:'How long someone has followed. Works on a name too: !followage dave',
+    about:'How long you have followed. Add a name to check someone else.',
     text:'{targetusername} has been following for {targetfollowage}.' },
   { name:'!game',      note:'What you are currently playing.',
+    about:'What game is being played.',
     text:'Currently playing: {game}' },
   { name:'!followers', note:'Your follower count.',
+    about:'The channel follower count.',
     text:'{channel} has {followers} followers.' },
   { name:'!so',        note:'Shoutout. Posts a message AND puts their picture on your overlay. Mods only.',
+    about:'Shout out another streamer: !so name',
     build:() => starterShoutout() },
   { name:'!raidthanks', note:'Runs on its own when somebody raids you. Thanks them and shows their picture.',
     build:() => starterRaid() },
@@ -384,10 +393,12 @@ function starterRaid(){
 }
 
 function buildStarter(s){
-  if(s.build) return s.build();
-  const c = newCommand();
-  c.name = s.name;
-  c.actions = [ Object.assign(newAction('chat'), { text: s.text }) ];
+  const c = s.build ? s.build() : newCommand();
+  if(!s.build){
+    c.name = s.name;
+    c.actions = [ Object.assign(newAction('chat'), { text: s.text }) ];
+  }
+  c.about = s.about || '';
   return c;
 }
 
@@ -508,7 +519,7 @@ function normCmd(s){
 }
 
 // Everything outside this tab that already answers to a chat command.
-function reservedOwners(){
+function reservedOwners(opts = {}){
   const owners = {};   // '!cmd' -> human-readable owner
 
   const claim = (c, who) => { const n = normCmd(c); if(n && !owners[n]) owners[n] = who; };
@@ -524,6 +535,15 @@ function reservedOwners(){
   // matching, so a command with one of these names could never fire.
   // Quotes tab
   ['!quote', '!addquote', '!editquote', '!delquote'].forEach(q => claim(q, 'the Quotes tab'));
+
+  // Timers — !timer <name> plus the numbered mod commands.
+  ['!timer', '!ctm', '!stm', '!ptm', '!rtm', '!dtm'].forEach(t => claim(t, 'the Timers tab'));
+
+  // Pomodoro, inside the Tasks tab.
+  claim('!pomo', 'the Pomodoro timer');
+
+  // Dates tab — four commands per date type, plus the countdown command.
+  if(!opts.skipDates) datesCommandNames().forEach(([n, who]) => claim(n, who));
 
   claim('!addcom',  'the built-in command manager');
   claim('!editcom', 'the built-in command manager');
@@ -550,6 +570,35 @@ function reservedOwners(){
   claim('!draw', 'the Giveaway draw command');
 
   return owners;
+}
+
+// Every chat command the Dates tab answers to, read from its saved setup.
+export function datesCommandNames(){
+  const d = store.dates || {};
+  const out = [];
+  (Array.isArray(d.types) ? d.types : []).forEach(t => {
+    const k = String(t && t.key || '').toLowerCase();
+    if(!k) return;
+    const who = `the Dates tab (${t.name || k})`;
+    ['!' + k, '!add' + k, '!edit' + k, '!del' + k].forEach(n => out.push([n, who]));
+  });
+  const rc = normCmd((d.cfg && d.cfg.releaseCmd) || '!release');
+  if(rc && rc !== '!') out.push([rc, 'the Dates tab countdowns']);
+  return out;
+}
+
+// For the Dates tab checking its own names: who else already answers to this
+// name, or '' if nobody does. Its own commands are left out of the check.
+export function commandOwnerOutsideDates(nameRaw){
+  const n = normCmd(nameRaw);
+  if(!n) return '';
+  const reserved = reservedOwners({ skipDates: true });
+  if(reserved[n]) return reserved[n];
+  for(const c of commands){
+    if(normCmd(c.name) === n) return `your command “${c.name}”`;
+    if((c.aliases||[]).some(a => normCmd(a) === n)) return `an alias of your command “${c.name}”`;
+  }
+  return '';
 }
 
 // selfId lets a command keep its own name while being edited.
@@ -1878,6 +1927,11 @@ function renderCommandEditor(c){
         </div>
       </div>
 
+      <div style="margin-top:12px">
+        <label>What it does <span class="hint" style="display:inline;margin:0">(optional, shown in the Command Manual)</span></label>
+        <input type="text" id="cmdEdAbout" value="${esc(c.about||'')}" placeholder="Link to the Discord" maxlength="150">
+      </div>
+
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-top:12px">
         <div><label>Who can use it</label><select id="cmdEdPerm">${permOpts}</select></div>
         <div><label>Cooldown (seconds)</label><input type="number" id="cmdEdCd" value="${c.cooldown||0}" min="0"></div>
@@ -2025,6 +2079,7 @@ function wireCommandEditor(c){
       toast('Heads up: this command presses keys on your PC, and now viewers can trigger it. The key goes to whatever window is focused at that moment.', 'warn', 9000);
     }
   });
+  $('cmdEdAbout').addEventListener('change', e => { c.about = e.target.value.trim(); persist(); });
   $('cmdEdCd').addEventListener('change',  e => { c.cooldown = Math.max(0, parseInt(e.target.value)||0); persist(); });
   $('cmdEdUcd').addEventListener('change', e => { c.userCooldown = Math.max(0, parseInt(e.target.value)||0); persist(); });
   $('cmdEdReward').addEventListener('change', e => { c.rewardId = e.target.value; persist(); });
@@ -2432,6 +2487,7 @@ export async function initCommands(){
     if(!c.when) c.when = 'always';
     if(!Array.isArray(c.events)) c.events = [];
     if(typeof c.categories !== 'string') c.categories = '';
+    if(typeof c.about !== 'string') c.about = '';
     if(!c.userCounts || typeof c.userCounts !== 'object') c.userCounts = {};
   });
   automsgs.forEach(m => {

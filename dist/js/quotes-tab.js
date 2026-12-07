@@ -9,9 +9,9 @@
 //   !editquote 12 text   mods and the broadcaster only
 //   !delquote 12         mods and the broadcaster only
 //
-// The game and the date are saved with every quote. The "Show game" and
-// "Show date" options only decide whether they are printed, so turning one on
-// later works for quotes added while it was off.
+// The game and the date are saved with every quote. The quote format decides
+// what gets printed, so adding {game} or {date} to it later works for quotes
+// added before.
 
 import { store, toolBlocked, isIgnored } from './store.js';
 import { $, esc } from './utils.js';
@@ -35,11 +35,11 @@ let saveTimer = null;
 let lastQuoteAt = 0;
 let filter = '';
 
+const DEFAULT_FORMAT = '#{number}: {quote}';
+
 function defaultCfg(){
   return {
-    showNumber: true,
-    showGame:   false,
-    showDate:   false,
+    format:     DEFAULT_FORMAT,
     cooldown:   5,
     addRoles:   { broadcaster:true, mod:true, sub:false, follower:false, viewer:false },
   };
@@ -70,14 +70,40 @@ function niceDate(iso){
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-// "#12: text - Game, Dec 6, 2026" with each part only when switched on.
-export function formatQuote(q){
-  let out = (cfg.showNumber ? '#' + q.n + ': ' : '') + q.text;
+// Builds the format from the old show-number/game/date switches, so a setup
+// saved before the format box existed prints exactly what it did before.
+function formatFromSwitches(c){
+  let f = (c.showNumber === false ? '' : '#{number}: ') + '{quote}';
   const extra = [];
-  if(cfg.showGame && q.game) extra.push(q.game);
-  if(cfg.showDate && q.date) extra.push(niceDate(q.date));
-  if(extra.length) out += ' - ' + extra.join(', ');
-  return out;
+  if(c.showGame) extra.push('{game}');
+  if(c.showDate) extra.push('{date}');
+  if(extra.length) f += ' - ' + extra.join(', ');
+  return f;
+}
+
+// Characters that only separate one detail from the next. When a detail is
+// empty (a quote saved with no game), the separator that came with it goes too.
+const SEP = '[\\s,;:|/·•\\-–—]*';
+const GAP = '\u0000';
+
+// Fills in the quote format. {user} is whoever asked for the quote.
+export function formatQuote(q, user){
+  const vals = {
+    number: String(q.n),
+    quote:  String(q.text || ''),
+    game:   String(q.game || ''),
+    date:   q.date ? niceDate(q.date) : '',
+    user:   String(user || ''),
+  };
+  const fmt = String(cfg.format || '').trim() || DEFAULT_FORMAT;
+  let out = fmt.replace(/\{(number|quote|game|date|user)\}/gi, (m, k) => vals[k.toLowerCase()] || GAP);
+  if(out.includes(GAP)){
+    out = out.replace(new RegExp(GAP + SEP, 'g'), '');
+    out = out.replace(/\(\s*\)|\[\s*\]/g, '');
+    out = out.replace(new RegExp(SEP + '$'), '');
+  }
+  out = out.replace(/\s{2,}/g, ' ').trim();
+  return out || vals.quote;
 }
 
 function pickRandom(arr){ return arr[Math.floor(Math.random() * arr.length)]; }
@@ -153,7 +179,7 @@ async function onChat(e){
       if(!hits.length){ say(`No quote found with "${rest.slice(0, 60)}".`); return; }
       q = pickRandom(hits);
     }
-    say(formatQuote(q));
+    say(formatQuote(q, who));
     return;
   }
 
@@ -281,11 +307,12 @@ function renderSettings(){
   host.innerHTML = `
     <div class="card">
       <h2>When a quote is shown</h2>
-      <label class="checkrow"><input type="checkbox" data-qcfg="showNumber" ${cfg.showNumber ? 'checked' : ''}> Show the quote number</label>
-      <label class="checkrow"><input type="checkbox" data-qcfg="showGame" ${cfg.showGame ? 'checked' : ''}> Show the game</label>
-      <label class="checkrow"><input type="checkbox" data-qcfg="showDate" ${cfg.showDate ? 'checked' : ''}> Show the date</label>
+      <label for="qtFormat">Quote format</label>
+      <input type="text" id="qtFormat" value="${esc(cfg.format)}" placeholder="${esc(DEFAULT_FORMAT)}" maxlength="300">
+      <div class="hint" style="line-height:1.7"><code>{number}</code> <code>{quote}</code> <code>{game}</code> <code>{date}</code> <code>{user}</code></div>
       <div class="hint">Example: <span id="qtExample"></span></div>
-      <div class="hint">The game and date are saved with every quote either way, so switching these on later works for older quotes too.</div>
+      <div class="hint">If a quote has no game or date saved, that part is left out along with the comma or dash in front of it.</div>
+      <button class="btn-sm btn-ghost mt" id="qtFormatReset">Reset format</button>
       <div class="row mt"><label style="flex:1;margin:0">!quote cooldown (seconds)</label><input type="number" id="qtCooldown" min="0" max="600" value="${Number(cfg.cooldown) || 0}" style="width:80px"></div>
       <div class="hint">Mods and you skip the cooldown.</div>
     </div>
@@ -307,9 +334,12 @@ function renderSettings(){
     </div>`;
   paintExample();
 
-  host.querySelectorAll('[data-qcfg]').forEach(cb => cb.addEventListener('change', () => {
-    cfg[cb.dataset.qcfg] = cb.checked; persist(); paintExample(); render();
-  }));
+  $('qtFormat').addEventListener('input', e => {
+    cfg.format = e.target.value; persist(); paintExample();
+  });
+  $('qtFormatReset').addEventListener('click', () => {
+    cfg.format = DEFAULT_FORMAT; $('qtFormat').value = DEFAULT_FORMAT; persist(); paintExample();
+  });
   host.querySelectorAll('[data-qrole]').forEach(cb => cb.addEventListener('change', () => {
     cfg.addRoles = cfg.addRoles || {};
     cfg.addRoles[cb.dataset.qrole] = cb.checked; persist();
@@ -321,7 +351,7 @@ function renderSettings(){
 
 function paintExample(){
   const el = $('qtExample'); if(!el) return;
-  el.textContent = formatQuote({ n: 12, text: 'I like chicken wings', game: 'Minecraft', date: todayIso() });
+  el.textContent = formatQuote({ n: 12, text: 'I like chicken wings', game: 'Minecraft', date: todayIso() }, store.twitch.login || 'viewer');
 }
 
 function render(){
@@ -418,6 +448,8 @@ export async function initQuotes(){
   list = Array.isArray(d.list) ? d.list.filter(x => x && x.text) : [];
   nextNum = Math.max(Number(d.nextNum) || 1, list.reduce((m, x) => Math.max(m, (Number(x.n) || 0) + 1), 1));
   cfg = Object.assign(defaultCfg(), d.cfg || {});
+  if(!d.cfg || typeof d.cfg.format !== 'string') cfg.format = d.cfg ? formatFromSwitches(d.cfg) : DEFAULT_FORMAT;
+  delete cfg.showNumber; delete cfg.showGame; delete cfg.showDate;
   cfg.addRoles = Object.assign(defaultCfg().addRoles, cfg.addRoles || {});
   buildShell();
   renderSettings();

@@ -12,6 +12,7 @@ import { initDiy }        from './diy-tab.js';
 import { initCommands }   from './commands-tab.js';
 import { initBroadcast }  from './broadcast-tab.js';
 import { initQuotes }     from './quotes-tab.js';
+import { initDates }      from './dates-tab.js';
 import { initRecap }      from './recap.js';
 import { initNotes }      from './notes.js';
 import { initSettings }   from './settings-tab.js';
@@ -312,7 +313,7 @@ const HELP_CONTENT = {
       + '</ul>'
       + '<h3>Motion</h3>'
       + '<p>Entry animation, its direction and speed, and fading old messages.</p>'
-      + '<p><strong>Message effects</strong> play based on what a message says: ALL CAPS shakes, ?! jolts and flashes, !!! shakes harder the more there are, lol and KEKW wobble, gg and lets go sparkle, o7 salutes, F fades in grey, ! pops, ? tilts, "quotes" go italic, emoji-only messages show big, and very long messages arrive slower. Each has its own switch, plus All on and All off. When a message matches more than one, the one higher in the list wins.</p>'
+      + '<p><strong>Message effects</strong> play based on what a message says: ALL CAPS shakes, ?! jolts and flashes, !!! shakes harder the more there are, lol and KEKW wobble, gg and lets go sparkle, o7 salutes, F fades in grey, ! pops, ? tilts, text in "quotes" goes italic, emoji-only messages show big, and very long messages arrive slower. Each has its own switch, plus All on and All off. When a message matches more than one, the one higher in the list wins.</p>'
       + '<h3>Emotes &amp; Badges</h3>'
       + '<ul>'
       + '<li>7TV, BTTV and FFZ emotes load for your channel when Twitch connects. <strong>Reload emotes</strong> picks up ones you just added. If a service is down, the status line says which.</li>'
@@ -380,6 +381,7 @@ const HELP_CONTENT = {
       + '<li><strong>Cooldown</strong> limits the whole channel; <strong>per-viewer cooldown</strong> limits one person. You and your mods always bypass both.</li>'
       + '<li>Optionally attach a <strong>channel point reward</strong> so a redeem fires the same actions.</li>'
       + '</ul>'
+      + '<p><strong>What it does</strong> is an optional one-line description. It is what the Command Manual in Settings shows next to the command when you copy the list for Discord.</p>'
       + '<h3>Getting Started Fast</h3>'
       + '<p><strong>Add starter commands</strong> at the bottom of the list opens a list of ready-made ones with a short note on each. Tick the ones you want. On offer: <code>!discord</code>, <code>!socials</code>, <code>!lurk</code>, <code>!uptime</code>, <code>!followage</code>, <code>!game</code>, <code>!followers</code>, a two-part <code>!so</code> shoutout that posts a message and puts the person\'s picture on your overlay, and <code>!raidthanks</code> which runs on its own when somebody raids you.</p>'
       + '<p>Anything whose name is already taken is greyed out with the reason, so you can see why it is not available. Everything added can be edited afterwards, and you will want to put your real links into <code>!discord</code> and <code>!socials</code>.</p>'
@@ -407,7 +409,7 @@ const HELP_CONTENT = {
       + '<li>Mods and you only. These run the same name check as the app, so trying to claim <code>!sr</code> gets the same clear explanation in chat.</li>'
       + '</ul>'
       + '<h3>Name Clashes</h3>'
-      + '<p>If you type a command that another part of SPARK already owns — <code>!sr</code>, <code>!task</code>, a counter, a goal bar — the box turns red and tells you exactly what is using it. The name will not save until you pick a free one.</p>'
+      + '<p>If you type a command that another part of SPARK already owns — <code>!sr</code>, <code>!task</code>, a timer command, a counter, a goal bar, a Dates command — the box turns red and tells you exactly what is using it. The name will not save until you pick a free one.</p>'
       + '<h3>Variables</h3>'
       + '<p>A variable is a placeholder. You type one into a box and SPARK swaps it for the real thing when the command runs. Type <code>Thanks for the follow, {user}!</code> and chat sees <em>Thanks for the follow, DaveTheStreamer!</em></p>'
       + '<p>There are a lot of them, so the full list sits behind <strong>Variables you can use</strong> under the actions. They are grouped by what they are about, and each one shows what it turns into.</p>'
@@ -460,12 +462,43 @@ const HELP_CONTENT = {
       + '<li><code>!addquote text</code> adds a quote. Who can use it is set with the checkboxes.</li>'
       + '<li><code>!editquote 12 new text</code> and <code>!delquote 12</code> are for mods and you only.</li>'
       + '</ul>'
-      + '<h3>Showing the game and date</h3>'
-      + '<p>Tick <strong>Show the game</strong> or <strong>Show the date</strong> to add them when a quote is posted, like <em>I like chicken wings - Minecraft, Dec 6, 2026</em>. They are saved with every quote either way, so switching them on later works for older quotes too. The game is whatever category your channel is set to when the quote is added.</p>'
+      + '<h3>Quote format</h3>'
+      + '<p>The <strong>Quote format</strong> box decides how a quote looks in chat. Write it however you like and use these to fill in the details:</p>'
+      + '<ul>'
+      + '<li><code>{number}</code> the quote number</li>'
+      + '<li><code>{quote}</code> what was said</li>'
+      + '<li><code>{game}</code> the game when it was saved</li>'
+      + '<li><code>{date}</code> the date it was saved</li>'
+      + '<li><code>{user}</code> whoever typed !quote</li>'
+      + '</ul>'
+      + '<p>For example <em>📜 Quote #{number}: "{quote}" — {game}, {date}</em>. If a quote has no game or date saved, that part is left out along with the comma or dash in front of it, so there are no empty gaps. The game and date are saved with every quote, so adding them to the format later works for older quotes too. The game is whatever category your channel is set to when the quote is added.</p>'
       + '<h3>Editing and exporting</h3>'
       + '<p>Click into any quote, game or date in the list to change it. <strong>Export CSV</strong> saves the whole list as a file that opens in Excel or Google Sheets. Deleted numbers are not reused, so quote #12 always means the same quote.</p>'
       + '<h3>Importing</h3>'
       + '<p><strong>Import</strong> reads a Mix It Up quote export (.txt) or a file made with Export CSV. Into an empty list the original numbers are kept, so a quote viewers know as #206 is still #206. The game and date come across too, wherever Mix It Up saved them. If you already have quotes, SPARK asks whether to replace them or add the new ones after yours. Undo works for a few seconds after either.</p>'
+  },
+  dates: {
+    title: 'Dates',
+    html: '<h3>Overview</h3>'
+      + '<p>Viewers save their own birthdays and other dates from chat, and you keep countdowns to things coming up, like a game update or a special stream.</p>'
+      + '<h3>Date types</h3>'
+      + '<p>Birthday and Anniversary are set up to start with. Add your own with <strong>Add a date type</strong>. Each type has a command word, and that word gives viewers four commands. For a command word of <code>birthday</code>:</p>'
+      + '<ul>'
+      + '<li><code>!addbirthday Oct 17</code> saves your date. Add the year, like <code>Oct 17 1990</code>, to show your age.</li>'
+      + '<li><code>!editbirthday</code> does the same thing, for anyone who tries that first.</li>'
+      + '<li><code>!birthday</code> shows your date and how many days are left. <code>!birthday dave</code> checks someone else.</li>'
+      + '<li><code>!delbirthday</code> removes your date.</li>'
+      + '</ul>'
+      + '<p>Mods can put <code>@name</code> first to set or remove a date for someone else, like <code>!addbirthday @dave Oct 17</code>.</p>'
+      + '<p><strong>Show age</strong> adds the age, or the number of years, when a year was given. The year is saved either way.</p>'
+      + '<p><strong>Say something on the day</strong> sends your message the first time that viewer chats on their day, once per day. <code>{user}</code> is their name and <code>{age}</code> their age, if they gave a year.</p>'
+      + '<h3>How dates are read</h3>'
+      + '<p>SPARK understands <em>Oct 17</em>, <em>October 17th</em>, <em>17 Oct</em>, <em>17th of October 1990</em>, <em>10/17/1990</em> and <em>1990-10-17</em>. A date like <em>03/04</em> could be March 4 or April 3, so SPARK asks for the month name instead of guessing. A February 29 birthday counts as February 28 in years without one.</p>'
+      + '<h3>Countdowns</h3>'
+      + '<p>Add a name, a date and an optional time. Chat uses <code>!release</code> to see the next one coming up, or <code>!release coral</code> to find the soonest countdown with that word in its name. Upper or lower case does not matter. You can change the command name.</p>'
+      + '<p><strong>After the date passes</strong> decides what happens next: <strong>Say it\'s out</strong> replies that it is out now, or <strong>Stop answering for it</strong> leaves it out of the replies.</p>'
+      + '<h3>Saved dates</h3>'
+      + '<p>Everyone\'s dates, soonest first. Click into a date to change it, or add one for a viewer yourself. <strong>Coming up</strong> at the top lists dates and countdowns in the next 7 days. Saved dates belong to your channel, so switching profiles leaves them as they are.</p>'
   },
   diy: {
     title: 'D.I.Y Widgets',
@@ -600,6 +633,11 @@ const HELP_CONTENT = {
       + '<h3>Tool Availability</h3>'
       + '<p>Turn a tool off and it stops answering chat commands and channel point redeems. Viewers who try get the message you set next to it. Changes save the moment you tick a box.</p>'
       + '<p>Redeems still spend the viewer\'s points even when the tool is off, so disable the reward in your Twitch dashboard too if you want it fully stopped.</p>'
+      + '<h3>Command Manual</h3>'
+      + '<p><strong>Copy Manual</strong> copies every chat command SPARK answers to as a list ready to paste into Discord, grouped into Everyone, Followers, Subscribers, Mods and Broadcaster. It includes the built-in commands from every tab and your own commands from the Commands tab.</p>'
+      + '<p>Pick <strong>Only commands that are switched on</strong> to leave out tools turned off under Tool Availability and commands you have switched off, or <strong>All commands</strong> to list everything.</p>'
+      + '<p>Your own commands show the <strong>What it does</strong> line from the Commands tab, so fill that in for each one. Commands that only run on their own, like a raid thank-you, are left out unless they have a What it does line.</p>'
+      + '<p>A Discord message holds 2000 characters. If the manual is longer it is split, and you get a button for each part to paste one after the other.</p>'
       + '<h3>Backup and Restore</h3>'
       + '<p>Export writes a file holding your lists, goals, check-in counts and settings, including every profile. Twitch tokens are left out, so on a new machine you reconnect once and everything else is already there.</p>'
   }
@@ -809,6 +847,7 @@ async function boot(){
   store.broadcast   = data.broadcast   || {};
   store.settings    = data.settings    || {};
   store.quotes      = data.quotes      || {};
+  store.dates       = data.dates       || {};
   store.recaps      = data.recaps      || {};
   store.notes       = data.notes       || {};
   store.twitch_tokens = data.twitch_tokens || {};
@@ -875,6 +914,7 @@ async function boot(){
   await initTab('commands', initCommands);
   await initTab('broadcast', initBroadcast);
   await initTab('quotes', initQuotes);
+  await initTab('dates', initDates);
   // The recap card sits at the top of the Credits tab, so it runs after it.
   await initTab('credits', initRecap);
   try{ initNotes(); }catch(e){ slog('boot', 'notes failed: ' + e); }

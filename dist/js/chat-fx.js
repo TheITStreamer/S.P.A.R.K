@@ -171,6 +171,8 @@
 
   var LAUGH_RE = /(^|[^\p{L}\p{N}_])(lol+|lmao+|lmfao|rofl|kekw|lul|omegalul|(?:ha){2,}h?|(?:he){2,}h?)(?=$|[^\p{L}\p{N}_])/iu;
   var HYPE_RE = /(^|[^\p{L}\p{N}_])(gg+|pog+|poggers|pogchamp|lfg|let'?s+\s*go+)(?=$|[^\p{L}\p{N}_])/iu;
+  // A run of text between straight or curly double quotes, anywhere in the message.
+  var QUOTE_TEXT_RE = /["\u201C][^"\u201C\u201D]+["\u201D]/u;
   var O7_RE = /(^|[^\p{L}\p{N}_])o7(?=$|[^\p{L}\p{N}_])/iu;
 
   // Strips everything that is part of an emoji; anything left over means it was not emoji only.
@@ -196,10 +198,20 @@
     else if (on.f && /^f$/i.test(t)) out.f = true;
     else if (on.bang && /^!{1,2}$/.test(tail)) out.motion = 'bang';
     else if (on.question && /^\?+$/.test(tail)) out.motion = 'question';
-    if (on.quote && /^["“][\s\S]+["”]$/u.test(t)) out.quote = true;
+    if (on.quote && QUOTE_TEXT_RE.test(t)) out.quote = true;
     if (on.emojiOnly && !body.bigOnly && isEmojiOnly(t)) out.emoji = true;
     if (on.long && Array.from(t).length >= 150) out.long = true;
     return out;
+  }
+
+  // Wraps each quoted part of an already-built message in <em class="cls">.
+  // Works on the HTML from buildText, where a straight quote is &quot; and
+  // emotes are <img> tags; a quote is only matched within one stretch of text.
+  function italicizeQuotes(html, cls) {
+    var open = '<em class="' + (cls || 'chat-quote') + '">';
+    return String(html)
+      .replace(/&quot;([^<>]+?)&quot;/g, function (m) { return open + m + '</em>'; })
+      .replace(/\u201C([^<>\u201D]+)\u201D/g, function (m) { return open + m + '</em>'; });
   }
 
   // How hard a !!! message shakes: a little more for each extra !.
@@ -221,6 +233,6 @@
   window.SparkChatFx = {
     esc: esc, safeUrl: safeUrl, buildText: buildText, replySkip: replySkip,
     isShouting: isShouting, isEmojiOnly: isEmojiOnly, pickEffects: pickEffects,
-    bangVars: bangVars, sparklesHtml: sparklesHtml,
+    bangVars: bangVars, sparklesHtml: sparklesHtml, italicizeQuotes: italicizeQuotes,
   };
 })();

@@ -364,7 +364,7 @@ const DIY_HOST_TEMPLATE: &str = r#"<!DOCTYPE html>
 .msg.fx-f .msg-inner{filter:grayscale(1);opacity:.8;animation:spk-in-fade 2s ease both}
 .msg.fx-bang .msg-text{animation:spk-fx-pop .45s cubic-bezier(.3,1.6,.5,1) .4s 1 both}
 .msg.fx-question .msg-text{transform-origin:50% 90%;animation:spk-fx-tilt 1.6s ease-in-out .4s 1 both}
-.msg.fx-quote .msg-text{font-style:italic}
+.msg-quote{font-style:italic}
 .msg.fx-emoji .msg-text{font-size:2.6em;line-height:1.1}
 .msg.fx-long,.msg.fx-long .msg-inner{animation-duration:1.1s}
 .fx-sparkles{position:absolute;left:50%;top:50%;width:0;height:0;pointer-events:none}

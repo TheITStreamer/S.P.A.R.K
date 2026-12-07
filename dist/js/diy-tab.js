@@ -54,7 +54,7 @@ const EXTRAS_GUIDE =
                     .fx-f            F on its own
                     .fx-bang         ends in !
                     .fx-question     ends in ?
-                    .fx-quote        wrapped in "quotes"
+                    .fx-quote        has text in "quotes" (that text: .msg-quote)
                     .fx-emoji        only emoji
                     .fx-long         a very long message
    ─────────────────────────────────────────────────────────────── */

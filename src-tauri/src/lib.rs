@@ -28,11 +28,13 @@ pub struct AppData {
     #[serde(default)] pub commands: Value,
     #[serde(default)] pub broadcast: Value,
     #[serde(default)] pub settings: Value,
-    // Quotes, stream recaps and the slide-out notepad are channel-wide, not
-    // part of any profile, so a profile switch leaves them as they are.
+    // Quotes, stream recaps, the slide-out notepad and saved dates are
+    // channel-wide, not part of any profile, so a profile switch leaves them
+    // as they are.
     #[serde(default)] pub quotes:   Value,
     #[serde(default)] pub recaps:   Value,
     #[serde(default)] pub notes:    Value,
+    #[serde(default)] pub dates:    Value,
     // Tokens never touch spark-data.json at all — see the token_store module.
     // `skip` means serde neither reads nor writes this field, so an in-memory
     // default (Value::Null) is what a freshly-deserialized struct starts
@@ -585,6 +587,7 @@ fn load_all_data(shared: State<Shared>) -> Value {
         "quotes":   d.quotes,
         "recaps":   d.recaps,
         "notes":    d.notes,
+        "dates":    d.dates,
         // Never the tokens themselves: the window only needs to know whether
         // an account is saved and which Client ID it used.
         "twitch_tokens": {
@@ -839,6 +842,13 @@ fn save_recaps(shared: State<Shared>, data: Value) {
 #[tauri::command]
 fn save_notes(shared: State<Shared>, data: Value) {
     shared.data.lock().unwrap().notes = data;
+    do_save(&shared);
+}
+
+// Dates tab: { types, entries, events, cfg, greeted }.
+#[tauri::command]
+fn save_dates(shared: State<Shared>, data: Value) {
+    shared.data.lock().unwrap().dates = data;
     do_save(&shared);
 }
 
@@ -1127,7 +1137,7 @@ pub fn run() {
             save_diy, diy_overlay_refresh,
             save_commands, commands_overlay_event,
             save_broadcast,
-            save_quotes, save_recaps, save_notes,
+            save_quotes, save_recaps, save_notes, save_dates,
             save_app_settings,
             follower_cache_all, note_follower,
             save_profile_data, load_profile_data, delete_profile_data,
@@ -1273,6 +1283,7 @@ fn backup_data(shared: State<Shared>) -> Result<Value, String> {
         "quotes":   d.quotes,
         "recaps":   d.recaps,
         "notes":    d.notes,
+        "dates":    d.dates,
         // { profileId: snapshot }. Absent in backups taken before the split —
         // those carried the snapshots inside settings.profiles[].data instead,
         // and restore_data still understands that shape.
@@ -1317,6 +1328,7 @@ fn restore_data(shared: State<Shared>, data: Value) -> Result<(), String> {
         if let Some(v) = data.get("quotes")   { d.quotes   = v.clone(); }
         if let Some(v) = data.get("recaps")   { d.recaps   = v.clone(); }
         if let Some(v) = data.get("notes")    { d.notes    = v.clone(); }
+        if let Some(v) = data.get("dates")    { d.dates    = v.clone(); }
         path = shared.data_path.lock().unwrap().clone();
         save_to_disk(&path, &d);
     }

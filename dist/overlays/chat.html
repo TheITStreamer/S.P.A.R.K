@@ -77,7 +77,7 @@ html,body{width:100%;height:100%;background:transparent;overflow:hidden}
 .chat-text.fx-manybang{animation:fxShake .12s linear var(--fxd,.45s) var(--fxn,12) both}
 .chat-text.fx-laugh{transform-origin:50% 100%;animation:fxLaugh .5s ease-in-out var(--fxd,.45s) 4 both}
 .chat-text.fx-o7{animation:fxSalute .6s cubic-bezier(.2,1.4,.5,1) var(--fxd,.45s) 1 both}
-.chat-text.fx-quote{font-style:italic}
+.chat-quote{font-style:italic}
 .chat-text.fx-emoji{font-size:calc(var(--bigsize,56px) * .75);line-height:1.1}
 .chat-msg.fx-f{filter:grayscale(1);opacity:.8}
 .fx-sparkles{position:absolute;left:50%;top:50%;width:0;height:0;pointer-events:none}
@@ -389,7 +389,7 @@ function renderMessage(ev){
   const textClasses = ['chat-text'];
   if(fx.motion==='caps') textClasses.push('caps');
   else if(fx.motion) textClasses.push('fx-'+fx.motion);
-  if(fx.quote) textClasses.push('fx-quote');
+  if(fx.quote){ textClasses.push('fx-quote'); body.html = FX.italicizeQuotes(body.html, 'chat-quote'); }
   if(fx.emoji) textClasses.push('fx-emoji');
   const textCss = [
     ev.action ? 'font-style:italic' : '',

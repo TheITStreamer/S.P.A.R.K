@@ -39,7 +39,7 @@ export const FX_LIST = [
   {k:'f',           l:'F on its own: fades in slowly, greyed out'},
   {k:'bang',        l:'Ends in !: quick pop'},
   {k:'question',    l:'Ends in ?: tilts side to side'},
-  {k:'quote',       l:'Wrapped in "quotes": italic'},
+  {k:'quote',       l:'Text in "quotes": that part goes italic'},
   {k:'emojiOnly',   l:'Only emoji: shows them big'},
   {k:'long',        l:'Very long message: slower entry so it can be read'},
 ];
