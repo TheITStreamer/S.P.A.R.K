@@ -93,3 +93,10 @@ npm run build
 ```
 
 **NOTE:**Needs Node and Rust installed. The installer ends up in `src-tauri\target\release\bundle`.
+
+## License
+
+Free for personal and other noncommercial use under the [PolyForm Noncommercial License 1.0.0](LICENSE).
+Using SPARK to run your own stream is fine, even if your channel makes money.
+Selling SPARK, or putting it in a paid product or service, needs written permission from me.
+See [LICENSE](LICENSE) for the full terms.
