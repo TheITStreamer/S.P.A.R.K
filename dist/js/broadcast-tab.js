@@ -28,6 +28,8 @@ let saved = { title:'', gameId:'', gameName:'', tags:[] };
 
 let searchTimer = null;
 let searchResults = [];
+let popular = [];          // most-watched categories on Twitch right now
+let popularAt = 0;
 
 function uid(){ return Math.random().toString(36).slice(2,10); }
 
@@ -110,6 +112,7 @@ function buildLeft(){
     <div id="bcCatCurrent"></div>
     <input type="text" id="bcCatSearch" placeholder="Search for a game or category…" autocomplete="off">
     <div id="bcCatResults" style="display:none"></div>
+    <div id="bcCatPopular"></div>
 
     <label class="mt">Tags</label>
     <div class="row" style="gap:6px">
@@ -199,7 +202,7 @@ function renderCatResults(){
       cur.gameId = String(g.id||''); cur.gameName = String(g.name||'');
       searchResults = [];
       const s = $('bcCatSearch'); if(s) s.value = '';
-      renderCatResults(); renderCurrentCat(); syncDirty();
+      renderCatResults(); renderPopular(); renderCurrentCat(); syncDirty();
     });
   });
 }
@@ -220,16 +223,46 @@ function renderCurrentCat(){
   }
 }
 
+// Most-watched categories right now, as quick picks under the search box.
+// Hidden while a search is showing its own results.
+function renderPopular(){
+  const host = $('bcCatPopular'); if(!host) return;
+  if(!popular.length || searchResults.length){ host.innerHTML = ''; return; }
+  host.innerHTML = `<div class="bc-pop-label">Popular on Twitch right now</div>
+    <div class="bc-pop">${popular.slice(0, 12).map((g,i)=>`
+      <button type="button" class="bc-pop-item" data-pop="${i}" title="${esc(g.name||'')}">
+        ${g.box_art ? `<img src="${esc(g.box_art)}" alt="">` : ''}
+        <span>${esc(g.name||'')}</span>
+      </button>`).join('')}</div>`;
+  host.querySelectorAll('[data-pop]').forEach(b=>{
+    b.addEventListener('click', ()=>{
+      const g = popular[+b.dataset.pop]; if(!g) return;
+      cur.gameId = String(g.id||''); cur.gameName = String(g.name||'');
+      renderCurrentCat(); syncDirty();
+    });
+  });
+}
+
+// Loaded in the background and refreshed at most every 10 minutes.
+async function loadPopular(){
+  if(Date.now() - popularAt < 10 * 60 * 1000 && popular.length) return;
+  try{
+    popular = await invoke('twitch_top_categories') || [];
+    popularAt = Date.now();
+  }catch(e){ popular = []; }
+  renderPopular();
+}
+
 function onCatType(){
   clearTimeout(searchTimer);
   const q = ($('bcCatSearch').value||'').trim();
-  if(q.length < 2){ searchResults = []; renderCatResults(); return; }
+  if(q.length < 2){ searchResults = []; renderCatResults(); renderPopular(); return; }
   // Debounced: this fires per keystroke and Helix rate-limits per token.
   searchTimer = setTimeout(async ()=>{
     try{
       searchResults = await invoke('twitch_search_categories', { query: q }) || [];
     }catch(e){ searchResults = []; }
-    renderCatResults();
+    renderCatResults(); renderPopular();
   }, 300);
 }
 
@@ -1370,7 +1403,10 @@ function wireLeft(){
   if(t) t.addEventListener('input', ()=>{ cur.title = t.value; updateTitleCount(); syncDirty(); clearInfoWarn(); });
 
   const cs = $('bcCatSearch');
-  if(cs) cs.addEventListener('input', onCatType);
+  if(cs){
+    cs.addEventListener('input', onCatType);
+    cs.addEventListener('focus', ()=>{ loadPopular(); });
+  }
 
   const ti = $('bcTagInput');
   if(ti) ti.addEventListener('keydown', e=>{ if(e.key === 'Enter'){ e.preventDefault(); addTag(); } });
@@ -1416,6 +1452,8 @@ export async function initBroadcast(){
 
   // Fire-and-forget: a slow or unreachable Twitch must never hold up boot.
   loadChannel().catch(()=>{});
+  if(store.twitch && store.twitch.connected) loadPopular().catch(()=>{});
+  window.addEventListener('spark-twitch-status', e=>{ if(e.detail?.connected) loadPopular().catch(()=>{}); });
 
   window.addEventListener('spark-twitch-status', e=>{
     if(e.detail && e.detail.connected){

@@ -171,6 +171,23 @@ function simRedeem(){
   toast('Simulated redeem "' + (reward.title || rid) + '" from ' + name + '.', 'ok', 2500);
 }
 
+// Each press moves a pretend Hype Train up one level: the first press starts
+// it at level 1. It ends on its own after a minute without a press, so the next
+// test starts a fresh train. Only the app's own listeners hear it (Commands
+// triggers); the D.I.Y overlay is fed from Twitch's side and does not.
+const simHype = { level: 0, endTimer: null };
+function simHypeTrain(){
+  clearTimeout(simHype.endTimer);
+  const phase = simHype.level === 0 ? 'begin' : 'progress';
+  simHype.level++;
+  fire('spark-hypetrain', { _phase: phase, id: 'test-train', level: simHype.level, total: simHype.level * 500, goal: (simHype.level + 1) * 500 });
+  toast('Simulated Hype Train ' + (phase === 'begin' ? 'start' : 'level ' + simHype.level) + '.', 'ok', 2500);
+  simHype.endTimer = setTimeout(() => {
+    fire('spark-hypetrain', { _phase: 'end', id: 'test-train', level: simHype.level });
+    simHype.level = 0;
+  }, 60000);
+}
+
 function simChat(){
   const text = (($('simChatText') || {}).value || '').trim();
   if(!text){ toast('Type a chat line first.', 'warn'); return; }
@@ -200,6 +217,7 @@ async function openSim(anchor){
     + '<button type="button" class="btn-sm" data-sim="gift">5 gift subs</button>'
     + '<button type="button" class="btn-sm" data-sim="bits">100 bits</button>'
     + '<button type="button" class="btn-sm" data-sim="raid">Raid (25)</button>'
+    + '<button type="button" class="btn-sm" data-sim="hype">Hype Train +1</button>'
     + '</div>'
     + '<div class="sim-row"><select id="simReward">'
     + (simRewards.length
@@ -223,6 +241,7 @@ async function openSim(anchor){
     else if(k === 'gift') simGoal('sub', 5);
     else if(k === 'bits') simGoal('bits', 100);
     else if(k === 'raid') simGoal('raid', 25);
+    else if(k === 'hype') simHypeTrain();
     else if(k === 'redeem') simRedeem();
     else if(k === 'chat') simChat();
   }));

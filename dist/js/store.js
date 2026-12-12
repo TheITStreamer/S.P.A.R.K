@@ -145,6 +145,9 @@ export const MASTER_TOOL_DEFS = [
   { id:'goals',      label:'Goals' },
   { id:'checkins',   label:'Check-ins' },
   { id:'nowplaying', label:'Now Playing' },
+  { id:'chat',       label:'Chat' },
+  { id:'counters',   label:'Counters' },
+  { id:'srqueue',    label:'Song queue' },
 ];
 
 export function masterTools(){

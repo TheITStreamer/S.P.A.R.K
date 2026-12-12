@@ -35,6 +35,7 @@ enum Cmd {
     Beep { reply: Sender<Result<(), String>> },
     Stop(u64),
     StopAll,
+    IsPlaying { id: u64, reply: Sender<bool> },
 }
 
 struct Playing {
@@ -129,6 +130,9 @@ fn audio_thread(rx: Receiver<Cmd>) {
                 for (_, p) in playing.drain() {
                     p.sink.stop();
                 }
+            }
+            Cmd::IsPlaying { id, reply } => {
+                let _ = reply.send(playing.get(&id).map(|p| !p.sink.empty()).unwrap_or(false));
             }
         }
     }
@@ -263,3 +267,12 @@ pub fn audio_stop(id: u64) -> Result<(), String> { stop(id) }
 
 #[tauri::command]
 pub fn audio_stop_all() -> Result<(), String> { stop_all() }
+
+// Whether a sound started by audio_play is still playing. A finished, stopped
+// or unknown id is false. Used by commands that wait for others to finish.
+#[tauri::command]
+pub fn audio_is_playing(id: u64) -> bool {
+    let (reply, rx) = channel();
+    if send(Cmd::IsPlaying { id, reply }).is_err() { return false; }
+    rx.recv_timeout(Duration::from_secs(2)).unwrap_or(false)
+}

@@ -29,11 +29,9 @@ export function fmtTime(secs){
   return `${String(m).padStart(2,'0')}:${String(ss).padStart(2,'0')}`;
 }
 
-// Every tab shows its own unique URL. Master-overlay membership is configured
-// in Settings (Master Overlay card), not per-tab — which otherwise means that
-// card is the only place in the whole app that ever mentions the feature
-// exists. The small link below fixes that without duplicating the card's own
-// per-tool eligibility list here.
+// Every tab shows its own unique URL. Which tools sit on the Master Overlay,
+// and where, is set on the Master Overlay tab; the small link below leads there from
+// each tab's URL bar.
 export function renderOverlayBar(modeSelId, urlInputId, copyBtnId, tool, urls){
   const inp = $(urlInputId), btn = $(copyBtnId);
   if(!inp||!btn) return;
@@ -43,8 +41,8 @@ export function renderOverlayBar(modeSelId, urlInputId, copyBtnId, tool, urls){
   const bar = inp.closest('.overlay-bar');
   if(bar && !bar.querySelector('.ov-master-hint')){
     const hint = el('span', 'link ov-master-hint', 'Master Overlay');
-    hint.title = 'Show several tools on one OBS source — configure in Settings';
-    hint.addEventListener('click', ()=>selectTab('settings'));
+    hint.title = 'Show several tools on one browser source: set it up on the Master Overlay tab';
+    hint.addEventListener('click', ()=>selectTab('master'));
     bar.appendChild(hint);
   }
 }

@@ -332,17 +332,82 @@ pub async fn twitch_get_rewards(app: tauri::AppHandle) -> Result<Value, String> 
             .header("Client-Id", &client_id)
             .send().map_err(|e| e.to_string())?;
         let v: Value = r.json().map_err(|e| e.to_string())?;
+        // Which rewards SPARK itself created. Only those can have their
+        // redemptions read, approved or refunded by SPARK.
+        let mine = manageable_reward_ids(&c, &access, &client_id, &uid);
         let rewards: Vec<Value> = v.get("data").and_then(|d| d.as_array()).cloned().unwrap_or_default()
-            .into_iter().map(|r| json!({
-                "id":    r.get("id").cloned().unwrap_or(Value::Null),
-                "title": r.get("title").cloned().unwrap_or(Value::Null),
-                "cost":  r.get("cost").cloned().unwrap_or(Value::Null),
-            })).collect();
+            .into_iter().map(|r| {
+                let id = r.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                json!({
+                    "id":    r.get("id").cloned().unwrap_or(Value::Null),
+                    "title": r.get("title").cloned().unwrap_or(Value::Null),
+                    "cost":  r.get("cost").cloned().unwrap_or(Value::Null),
+                    "prompt": r.get("prompt").cloned().unwrap_or(Value::Null),
+                    "input_required": r.get("is_user_input_required").cloned().unwrap_or(json!(false)),
+                    "skip_queue": r.get("should_redemptions_skip_request_queue").cloned().unwrap_or(json!(false)),
+                    "manageable": mine.iter().any(|m| m == &id),
+                })
+            }).collect();
         Ok(json!({"rewards":rewards}))
     }).await.map_err(|e| e.to_string())?
 }
 
 // ── SPARK-managed rewards ─────────────────────────────────────────────────────
+
+// IDs of the rewards this app created (only_manageable_rewards=true). Empty
+// on any failure: callers treat "unknown" the same as "not SPARK's".
+fn manageable_reward_ids(c: &reqwest::blocking::Client, access: &str, client_id: &str, uid: &str) -> Vec<String> {
+    let r = c.get("https://api.twitch.tv/helix/channel_points/custom_rewards")
+        .query(&[("broadcaster_id", uid), ("only_manageable_rewards", "true")])
+        .header("Authorization", format!("Bearer {}", access))
+        .header("Client-Id", client_id)
+        .send();
+    let v: Value = match r { Ok(r) if r.status().is_success() => r.json().unwrap_or(json!({})), _ => return vec![] };
+    v.get("data").and_then(|d| d.as_array()).cloned().unwrap_or_default()
+        .iter().filter_map(|r| r.get("id").and_then(|x| x.as_str()).map(|s| s.to_string())).collect()
+}
+
+// Creates a reward owned by SPARK, so its redeems can be approved or refunded
+// from the Home screen's queue. skip_queue true marks every redeem as done the
+// moment it happens (nothing waits in the queue); false sends each one to the
+// queue for the streamer to approve or refund.
+#[tauri::command]
+pub async fn twitch_create_spark_reward(app: tauri::AppHandle, title: String, cost: u64, prompt: String, input_required: bool, skip_queue: bool) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if title.trim().is_empty() { return Err("Give the reward a name.".into()); }
+        if cost < 1 { return Err("The cost has to be at least 1 point.".into()); }
+        let shared = app.state::<Shared>();
+        let (access, client_id) = ensure_token(&shared)?;
+        let (uid, _) = identity(&shared, &access)?;
+        let c = crate::http();
+        let r = c.post("https://api.twitch.tv/helix/channel_points/custom_rewards")
+            .query(&[("broadcaster_id", uid.as_str())])
+            .header("Authorization", format!("Bearer {}", access))
+            .header("Client-Id", &client_id)
+            .json(&json!({
+                "title": title.trim(),
+                "cost": cost,
+                "prompt": prompt,
+                "is_user_input_required": input_required,
+                "should_redemptions_skip_request_queue": skip_queue,
+            }))
+            .send().map_err(|e| e.to_string())?;
+        let status = r.status();
+        let v: Value = r.json().unwrap_or(json!({}));
+        if !status.is_success() {
+            return Err(v.get("message").and_then(|x| x.as_str())
+                .unwrap_or("Could not create the reward").to_string());
+        }
+        let rw = v.get("data").and_then(|d| d.as_array()).and_then(|a| a.first()).cloned()
+            .unwrap_or(json!({}));
+        Ok(json!({
+            "id":    rw.get("id").cloned().unwrap_or(Value::Null),
+            "title": rw.get("title").cloned().unwrap_or(Value::Null),
+            "cost":  rw.get("cost").cloned().unwrap_or(Value::Null),
+        }))
+    }).await.map_err(|e| e.to_string())?
+}
+
 // Twitch only allows an app to update/refund redemptions of rewards that app
 // created itself. These commands let SPARK create and own a reward so rejected
 // redeems can hand the points back (dashboard-made rewards can never do that).
@@ -2101,6 +2166,34 @@ pub async fn twitch_search_categories(app: tauri::AppHandle, query: String) -> R
                 "id":       g.get("id").cloned().unwrap_or(Value::Null),
                 "name":     g.get("name").cloned().unwrap_or(Value::Null),
                 // box_art_url carries {width}x{height} placeholders.
+                "box_art":  g.get("box_art_url").and_then(|x| x.as_str())
+                             .map(|s| s.replace("{width}", "52").replace("{height}", "72"))
+                             .map(Value::from).unwrap_or(Value::Null),
+            })).collect();
+        Ok(Value::Array(list))
+    }).await.map_err(|e| e.to_string())?
+}
+
+// The categories with the most viewers on Twitch right now, for quick picks
+// under the category search. Needs no scope, like the search above.
+#[tauri::command]
+pub async fn twitch_top_categories(app: tauri::AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let shared = app.state::<Shared>();
+        let (access, client_id) = ensure_token(&shared)?;
+        let c = crate::http();
+        let r = c.get("https://api.twitch.tv/helix/games/top")
+            .query(&[("first", "24")])
+            .header("Authorization", format!("Bearer {}", access))
+            .header("Client-Id", &client_id)
+            .send().map_err(|e| e.to_string())?;
+        let status = r.status();
+        let v: Value = r.json().unwrap_or(json!({}));
+        if !status.is_success() { return Err(helix_err(status, &v, "Could not load popular categories")); }
+        let list: Vec<Value> = v.get("data").and_then(|d| d.as_array()).cloned().unwrap_or_default()
+            .into_iter().map(|g| json!({
+                "id":       g.get("id").cloned().unwrap_or(Value::Null),
+                "name":     g.get("name").cloned().unwrap_or(Value::Null),
                 "box_art":  g.get("box_art_url").and_then(|x| x.as_str())
                              .map(|s| s.replace("{width}", "52").replace("{height}", "72"))
                              .map(Value::from).unwrap_or(Value::Null),

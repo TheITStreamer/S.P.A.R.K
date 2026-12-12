@@ -10,6 +10,8 @@ html,body{width:100%;height:100%;background:transparent;overflow:hidden;font-fam
 .np-outer{position:fixed;opacity:0;transition:opacity .5s ease, transform .5s ease}
 .np-outer.visible{opacity:1}
 .np-outer.gone{opacity:0;pointer-events:none}
+/* Fade out after a new song has been on screen for the set time. */
+.np-outer.faded{opacity:0;transition:opacity 1.2s ease}
 
 .pos-left  {bottom:30px;left:30px;transform:translateY(16px)}
 .pos-left.visible{transform:translateY(0)}
@@ -99,8 +101,8 @@ html,body{width:100%;height:100%;background:transparent;overflow:hidden;font-fam
 import { setTool, on, startPolling } from '/js/overlay-common.js';
 
 const outer = document.getElementById('outer');
-let curStyle='', curTitle='', curThumb='', curRequester='', curNoShadow=false, curSeekCol='';
-let interpTimer=null;
+let curStyle='', curTitle='', curThumb='', curRequester='', curNoShadow=false, curSeekCol='', curFade='';
+let interpTimer=null, fadeTimer=null;
 let lastProgress=0, lastDuration=1, lastPollMs=Date.now(), isPlaying=false;
 
 function fmt(s){ s=Math.floor(s||0); return Math.floor(s/60)+':'+(s%60).toString().padStart(2,'0'); }
@@ -223,8 +225,9 @@ function update(ev){
   isPlaying = !!ev.isPlaying;
   lastProgress = ev.progress || 0; lastDuration = ev.duration || 1; lastPollMs = Date.now();
 
-  const rebuild = style!==curStyle || ev.title!==curTitle || thumbBase(ev.thumbnail)!==thumbBase(curThumb) || (ev.requester||'')!==curRequester || !!ev.noShadow!==curNoShadow || seekCol(ev)!==curSeekCol;
-  curStyle = style; curTitle = ev.title || ''; curThumb = ev.thumbnail || ''; curRequester = ev.requester || ''; curNoShadow = !!ev.noShadow; curSeekCol = seekCol(ev);
+  const fade = ev.fadeOut ? String(ev.fadeAfter || 10) : '';
+  const rebuild = style!==curStyle || ev.title!==curTitle || thumbBase(ev.thumbnail)!==thumbBase(curThumb) || (ev.requester||'')!==curRequester || !!ev.noShadow!==curNoShadow || seekCol(ev)!==curSeekCol || fade!==curFade;
+  curStyle = style; curTitle = ev.title || ''; curThumb = ev.thumbnail || ''; curRequester = ev.requester || ''; curNoShadow = !!ev.noShadow; curSeekCol = seekCol(ev); curFade = fade;
 
   if(rebuild){
     outer.className = 'np-outer gone ' + posClass(style);
@@ -234,6 +237,14 @@ function update(ev){
     outer.classList.add('visible');
 
     initTitleScroll();
+
+    // A new song (or a change to the look) shows the player again; with fade
+    // out on, it goes away once the set time is up.
+    if(fadeTimer){ clearTimeout(fadeTimer); fadeTimer = null; }
+    if(fade){
+      const secs = Math.min(120, Math.max(3, Number(ev.fadeAfter) || 10));
+      fadeTimer = setTimeout(()=>{ outer.classList.add('faded'); fadeTimer = null; }, secs * 1000);
+    }
   } else {
     updateFill(ev.progress, ev.duration);
   }
@@ -247,6 +258,8 @@ function update(ev){
 }
 
 function hide(){
+  if(fadeTimer){ clearTimeout(fadeTimer); fadeTimer = null; }
+  curTitle = '';
   outer.classList.remove('visible'); outer.classList.add('gone');
   isPlaying = false;
   if(interpTimer){ clearInterval(interpTimer); interpTimer = null; }

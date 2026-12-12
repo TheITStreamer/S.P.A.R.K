@@ -127,8 +127,9 @@ fn handle(app: &tauri::AppHandle, request: tiny_http::Request) {
     //   /diy/sound, /diy/icon,        media the streamer chose; same-origin for
     //   /commands/image               overlays, and harmless to leave open
     //
-    // There are no write routes at all, so nothing here can be made to CHANGE
-    // anything — worth keeping that way.
+    // The one write route is /master/seed, and it can only fill in the Master
+    // Overlay's box positions while SPARK has none yet (see serve_master_seed).
+    // Everything else only reads — worth keeping that way.
     // Only answer requests addressed to this machine by name. A web page can
     // point its own domain at 127.0.0.1 (DNS rebinding) and then read this
     // server as if it were same-origin; the Host header still carries that
@@ -183,6 +184,11 @@ fn handle(app: &tauri::AppHandle, request: tiny_http::Request) {
         return;
     }
 
+    if path == "/master/seed" && request.method() == &tiny_http::Method::Post {
+        serve_master_seed(app, request);
+        return;
+    }
+
     if path == "/events" {
         // A long-poll can wait up to 25s. Running it on its own thread keeps
         // the 16 workers free for pages, fonts, sounds and images, however
@@ -193,6 +199,68 @@ fn handle(app: &tauri::AppHandle, request: tiny_http::Request) {
     }
 
     let _ = request.respond(Response::from_string("not found").with_status_code(404));
+}
+
+// The Master Overlay page used to keep its box positions in the browser source
+// itself. The first time it connects to a SPARK that has no layout yet, it
+// sends those positions here so the Master Overlay tab starts from what is
+// already on stream. Accepted only:
+//   - from a page on this machine (the Origin header names localhost), so a
+//     website open in some browser cannot post here
+//   - while SPARK has no layout, so it can never overwrite one
+//   - as numbers for the known tools, clamped to the 1920 × 1080 screen
+const MASTER_TOOLS: [&str; 8] = ["wheel", "giveaway", "timers", "tasks", "pomodoro", "goals", "checkins", "nowplaying"];
+
+fn serve_master_seed(app: &tauri::AppHandle, mut request: tiny_http::Request) {
+    use tauri::Emitter;
+    let origin_ok = request.headers().iter()
+        .find(|h| h.field.equiv("Origin"))
+        .map(|h| {
+            let o = h.value.as_str().to_ascii_lowercase();
+            let host = o.split("://").nth(1).unwrap_or("");
+            let name = if host.starts_with('[') {
+                host.split(']').next().map(|s| format!("{}]", s)).unwrap_or_default()
+            } else {
+                host.split(':').next().unwrap_or("").to_string()
+            };
+            matches!(name.as_str(), "localhost" | "127.0.0.1" | "[::1]")
+        })
+        .unwrap_or(false);
+    if !origin_ok {
+        let _ = request.respond(Response::from_string("forbidden").with_status_code(403));
+        return;
+    }
+    let mut body = String::new();
+    {
+        use std::io::Read;
+        let _ = request.as_reader().take(16 * 1024).read_to_string(&mut body);
+    }
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
+    let mut clean = serde_json::Map::new();
+    if let Some(obj) = v.as_object() {
+        for tool in MASTER_TOOLS.iter() {
+            if let Some(b) = obj.get(*tool) {
+                let num = |k: &str, lo: f64, hi: f64| b.get(k).and_then(|x| x.as_f64()).map(|n| n.max(lo).min(hi).round());
+                if let (Some(x), Some(y), Some(w), Some(h)) = (num("x", 0.0, 1880.0), num("y", 0.0, 1040.0), num("w", 40.0, 1920.0), num("h", 40.0, 1080.0)) {
+                    clean.insert(tool.to_string(), serde_json::json!({ "x": x, "y": y, "w": w, "h": h }));
+                }
+            }
+        }
+    }
+    let shared = app.state::<Shared>();
+    let taken = {
+        let mut cur = shared.master_layouts.lock().unwrap();
+        if cur.is_null() && !clean.is_empty() {
+            *cur = serde_json::Value::Object(clean.clone());
+            true
+        } else { false }
+    };
+    if taken {
+        let layouts = serde_json::Value::Object(clean);
+        shared.push_overlay_event("master", serde_json::json!({ "type": "layouts", "layouts": layouts.clone() }));
+        let _ = app.emit("master-seed", layouts);
+    }
+    json_resp(request, serde_json::json!({ "ok": taken }).to_string());
 }
 
 fn host_allowed(request: &tiny_http::Request) -> bool {
@@ -263,7 +331,9 @@ fn serve_events(app: &tauri::AppHandle, request: tiny_http::Request, url: &str) 
                     _ => {
                         let vis = shared.tool_visibility.lock().unwrap().clone();
                         let border = shared.master_border.lock().unwrap().clone();
-                        serde_json::json!({ "visibility": vis, "borderColor": border }).to_string()
+                        let layouts = shared.master_layouts.lock().unwrap().clone();
+                        let sets = shared.master_sets.lock().unwrap().clone();
+                        serde_json::json!({ "visibility": vis, "borderColor": border, "layouts": layouts, "sets": sets }).to_string()
                     }
                 }
             } else { String::new() };
@@ -659,7 +729,9 @@ fn serve_command_image(app: &tauri::AppHandle, request: tiny_http::Request, url:
         Ok(bytes) => {
             let ct = match path.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
                 "png" => "image/png", "jpg" | "jpeg" => "image/jpeg", "gif" => "image/gif",
-                "webp" => "image/webp", "svg" => "image/svg+xml", _ => "application/octet-stream",
+                "webp" => "image/webp", "svg" => "image/svg+xml",
+                "webm" => "video/webm", "mp4" => "video/mp4",
+                _ => "application/octet-stream",
             };
             let mut r = Response::from_data(bytes);
             r.add_header(Header::from_bytes(&b"Content-Type"[..], ct.as_bytes()).unwrap());

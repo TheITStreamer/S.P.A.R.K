@@ -15,6 +15,10 @@ import { initQuotes }     from './quotes-tab.js';
 import { initDates }      from './dates-tab.js';
 import { initRecap }      from './recap.js';
 import { initNotes }      from './notes.js';
+import { initHome }       from './home.js';
+import { initMarkers }    from './markers.js';
+import { initLayouts }    from './tab-layouts.js';
+import { initMaster }     from './master-tab.js';
 import { initSettings }   from './settings-tab.js';
 import { initReauth }     from './reauth.js';
 import { initFonts }      from './fonts.js';
@@ -200,7 +204,7 @@ const HELP_CONTENT = {
   tasks: {
     title: 'Tasks (Co-work)',
     html: '<h3>Overview</h3>'
-      + '<p>A shared to do list for you and your viewers. Your tasks show at the top in gold. Viewer tasks are grouped below by username.</p>'
+      + '<p>A shared to do list for you and your viewers. The list sits at the top of the tab: your tasks first, then each viewer\'s tasks under their name. Tick a task to mark it done, or press the cross to remove it.</p>'
       + '<h3>Chat Commands</h3>'
       + '<ul>'
       + '<li><code>!task add &lt;text&gt;</code> adds a task</li>'
@@ -209,20 +213,22 @@ const HELP_CONTENT = {
       + '<li><code>!task clear</code> clears the whole list (mods only)</li>'
       + '</ul>'
       + '<h3>Your Tasks</h3>'
-      + '<p>Type in the <strong>Add host task</strong> box and press Enter. You can set how many tasks viewers, followers, and subs are each allowed to add.</p>'
+      + '<p>Type in the box at the top of the list and press Enter. <strong>Clear done</strong> removes every finished task. Under <strong>Rules</strong> you set how many tasks viewers, followers and subs can each add, and whether finished tasks remove themselves.</p>'
       + '<h3>Pomodoro Timer</h3>'
       + '<p>A pomodoro is a simple focus method: work for a set time, then take a short break. After a few rounds you take a longer break. The name comes from a tomato shaped kitchen timer.</p>'
       + '<ul>'
-      + '<li>Turn it on with the <strong>Enable Pomodoro timer</strong> checkbox.</li>'
+      + '<li>Open the <strong>Pomodoro</strong> section and tick <strong>Turn on the Pomodoro timer</strong>.</li>'
       + '<li>Pick a mode like Classic 25/5 or Deep Work 50/10, or make your own with any work length, break length, and number of rounds.</li>'
       + '<li><strong>Focus task</strong> lets you pick one of your own tasks to show on the overlay while you work. You need at least one host task in the list first.</li>'
       + '<li>Use <strong>Pause</strong>, <strong>+5 min</strong>, or <strong>Skip</strong> at any time. The timer is there to help you focus, not to interrupt you.</li>'
       + '<li>Mods and the broadcaster can also control it from chat: <code>!pomo start</code>, <code>pause</code>, <code>resume</code>, <code>skip</code>, <code>reset</code>, or <code>!pomo mode &lt;name&gt;</code>.</li>'
       + '</ul>'
       + '<h3>Looks</h3>'
-      + '<p>The task boxes have their own colour, shape, font, and position settings. You can keep host and viewer tasks in one box or split them into two. The pomodoro has its own set of themes plus a custom option, and can show progress as a ring, a bar, or plain text.</p>'
+      + '<p>Pick a style under <strong>Overlay look</strong>: Classic, Glass, Bold, Minimal or Paper. A style sets the colours, border and shape; your sizes and positions stay as they are. <strong>Customise every setting</strong> opens every colour, size and border setting. Tick <strong>Chat\'s tasks box looks the same as mine</strong> to style both boxes at once. The pomodoro has its own themes inside its section.</p>'
+      + '<h3>Live Preview</h3>'
+      + '<p>The preview shows your real overlay inside a picture of your whole stream, the usual 1920 × 1080 size, so you can see how big it is and where it sits. Set the size of the browser source in your streaming software above the picture to match yours. <strong>Close-up</strong> zooms in on the corner your overlay is in. <strong>Checker</strong> and <strong>Dark</strong> change the background behind it.</p>'
       + '<h3>OBS Overlay</h3>'
-      + '<p>The task list and the pomodoro are separate browser sources, so you can place them anywhere you like. Copy each URL from the preview column and add it as a Browser Source in OBS.</p>'
+      + '<p>The task list and the pomodoro are separate browser sources. Copy the task list URL from under the preview and the pomodoro URL from its section, and add each as a Browser Source in OBS.</p>'
   },
   goals: {
     title: 'Goals',
@@ -269,7 +275,7 @@ const HELP_CONTENT = {
       + '<ul>'
       + '<li><strong>Channel Point Reward (recommended)</strong>: create a reward in Twitch with "Require viewer to enter text" enabled, then pick it from the dropdown. Viewers paste a YouTube link or song title as their message.</li>'
       + '<li><strong>Any Redeem</strong>: enable "Any redeem = song request" to treat any channel point redemption as a song request.</li>'
-      + '<li><strong>!sr Command</strong>: enable "Allow !sr command" and choose <strong>Who can use !sr</strong>: Everyone, Followers, Subscribers, Mods only, or Broadcaster only. Mods and the broadcaster always pass regardless of the setting.</li>'
+      + '<li><strong>!sr Command</strong>: enable "Allow !sr command" and choose <strong>Who can use !sr</strong>: Everyone, Followers, Subscribers, VIPs, Mods only, or Broadcaster only. Each choice also lets in everyone above it, so Subscribers includes VIPs and VIPs includes mods. Mods and the broadcaster always pass regardless of the setting.</li>'
       + '</ul>'
       + '<h3>Auto Refunds and the SPARK-managed Reward</h3>'
       + '<p>Twitch has a strict rule about channel points: only the app that created a reward is allowed to touch its redemptions. A reward you made in the Twitch dashboard belongs to the dashboard, so nothing else, SPARK included, can ever give points back on it. When a redeem gets rejected on a dashboard-made reward, the points are just gone.</p>'
@@ -290,7 +296,7 @@ const HELP_CONTENT = {
       + '<p>Enable <strong>Send chat messages</strong> to post automatic responses. Customise each message using tokens like <code>&lt;&lt;username&gt;&gt;</code>, <code>&lt;&lt;song&gt;&gt;</code>, <code>&lt;&lt;time&gt;&gt;</code>, and more.</p>'
       + '<h3>OBS Overlays</h3>'
       + '<ul>'
-      + '<li><strong>Now Playing</strong>: Browser Source at <code>http://localhost:4747/nowplaying</code>. Choose Card, Minimal, Banner, or Blend style, and set the seek bar colour to match your scene.</li>'
+      + '<li><strong>Now Playing</strong>: Browser Source at <code>http://localhost:4747/nowplaying</code>. Choose Card, Minimal, Banner, or Blend style, and set the seek bar colour to match your scene. Tick <strong>Fade out after</strong> and set the seconds to have the player show for each new song, then fade away. Pausing and resuming does not bring it back.</li>'
       + '<li><strong>Song Queue</strong>: enable "Show queue overlay" and add a Browser Source at <code>http://localhost:4747/srqueue</code>. It hides itself when empty.</li>'
       + '</ul>'
       + '<h3>Host Controls</h3>'
@@ -370,30 +376,32 @@ const HELP_CONTENT = {
       + '<p>Custom chat commands and rotating auto messages, so you do not need a second bot running alongside SPARK for <code>!discord</code>, <code>!socials</code> or <code>!lurk</code>.</p>'
       + '<h3>Custom Commands</h3>'
       + '<ul>'
-      + '<li>Click <strong>+ New command</strong>, give it a name like <code>!discord</code>, and add one or more <strong>actions</strong>.</li>'
-      + '<li>Actions run top to bottom, so one command can post a message <em>and</em> play a sound.</li>'
-      + '<li>Each action can be given a <strong>name</strong>, and folded away with the arrow on its left. A long command then reads as a short list of named steps instead of a wall of settings.</li>'
+      + '<li>Click <strong>+ New command</strong>, give it a name like <code>!discord</code> under <strong>Command info</strong>, and add one or more <strong>steps</strong> under <strong>Actions</strong>.</li>'
+      + '<li>Steps run top to bottom, so one command can post a message <em>and</em> play a sound. Drag a step by the grip on its left to move it.</li>'
+      + '<li>Click a step to open it; one step is open at a time. Give it a <strong>name</strong> and a long command reads as a short list of named steps.</li>'
+      + '<li>Under a message box, the <strong>Insert</strong> buttons drop a variable like <code>{user}</code> in where your cursor is.</li>'
+      + '<li><strong>Wait for other commands to finish first</strong>, under Command info, makes the command wait its turn: if another command is still running, playing a sound or showing something on the overlay, this one starts when it is done.</li>'
       + '<li><strong>Chat message</strong> posts normally. <strong>Announcement</strong> posts the highlighted block Twitch shows for <code>/announce</code>. <strong>Play a sound</strong> plays an audio file through SPARK.</li>'
       + '<li><strong>Trigger a SPARK tool</strong> makes the command drive another tab: spin the wheel, open or draw the giveaway, start a timer, move a counter or goal bar, roll the credits, control the pomodoro. If that tool is switched off in Settings the step is skipped and the rest of the command still runs.</li>'
       + '<li><strong>Wait</strong> pauses before the next action. It only affects that one run — another command, or the same one from someone else, carries on as normal.</li>'
-      + '<li><strong>Show on overlay</strong> puts text and/or an image on screen for a few seconds. Add <code>http://localhost:4747/commands</code> as a Browser Source in OBS — the URL is in the tab header. The image can come from a file, a URL, or the <strong>profile picture of whoever is @mentioned</strong>, which is what makes a shoutout command work. Placement is either a preset corner or exact X/Y coordinates in px or %. Text can reveal itself with a <strong>typewriter</strong>, word-by-word or letter-pop effect, and <strong>Padding</strong> controls how much space sits between the content and the border — set it to 0 for a border snug against the image. The "seconds on screen" hold starts after the reveal finishes, so it always means that long actually readable.</li>'
-      + '<li><strong>Aliases</strong> let the same command answer to several names, e.g. <code>!dc</code> and <code>!server</code>.</li>'
-      + '<li><strong>Cooldown</strong> limits the whole channel; <strong>per-viewer cooldown</strong> limits one person. You and your mods always bypass both.</li>'
-      + '<li>Optionally attach a <strong>channel point reward</strong> so a redeem fires the same actions.</li>'
+      + '<li><strong>Show on overlay</strong> puts text and/or an image on screen for a few seconds. Its settings are split into <strong>What shows</strong>, <strong>Where</strong>, <strong>How it moves</strong> and <strong>Look</strong>. Add the popup overlay URL from the tab header as a browser source in your streaming software. The image can come from a file, a URL, or the <strong>profile picture of whoever is @mentioned</strong>, which is what makes a shoutout command work. Placement is either a preset corner or exact X/Y coordinates in px or %. Text can reveal itself with a <strong>typewriter</strong>, word-by-word or letter-pop effect, and <strong>Padding</strong> controls how much space sits between the content and the border — set it to 0 for a border snug against the image. The "seconds on screen" hold starts after the reveal finishes, so it always means that long actually readable.</li>'
+      + '<li><strong>Other names for it</strong> let the same command answer to several names, e.g. <code>!dc</code> and <code>!server</code>.</li>'
+      + '<li>Under <strong>Who and when</strong>, <strong>Wait between uses</strong> limits the whole channel and <strong>Wait per viewer</strong> limits one person. You and your mods always skip both.</li>'
+      + '<li>Under <strong>Triggers</strong>, attach a <strong>channel point reward</strong> so a redeem runs the same steps.</li>'
       + '</ul>'
       + '<p><strong>What it does</strong> is an optional one-line description. It is what the Command Manual in Settings shows next to the command when you copy the list for Discord.</p>'
       + '<h3>Getting Started Fast</h3>'
       + '<p><strong>Add starter commands</strong> at the bottom of the list opens a list of ready-made ones with a short note on each. Tick the ones you want. On offer: <code>!discord</code>, <code>!socials</code>, <code>!lurk</code>, <code>!uptime</code>, <code>!followage</code>, <code>!game</code>, <code>!followers</code>, a two-part <code>!so</code> shoutout that posts a message and puts the person\'s picture on your overlay, and <code>!raidthanks</code> which runs on its own when somebody raids you.</p>'
       + '<p>Anything whose name is already taken is greyed out with the reason, so you can see why it is not available. Everything added can be edited afterwards, and you will want to put your real links into <code>!discord</code> and <code>!socials</code>.</p>'
       + '<h3>Raids, Follows, Subs And Cheers</h3>'
-      + '<p>A command does not have to be typed by anyone. Under <strong>Also run automatically when…</strong> you can set it to fire when somebody raids you, follows, subscribes, gifts subs or cheers.</p>'
+      + '<p>A command does not have to be typed by anyone. Under <strong>Triggers</strong>, <strong>Also run on its own when…</strong> lets you set it to fire when somebody raids you, follows, subscribes, gifts subs or cheers.</p>'
       + '<p>The person who did it becomes <code>{user}</code>, and because <code>{targetavatar}</code>, <code>{targetusername}</code>, <code>{targetfollowage}</code> and <code>{targetaccountage}</code> follow them too, a raid can put the raider\'s face on your overlay with no extra work. <code>{raiders}</code> is how many people they brought; <code>{amount}</code> covers bits cheered or subs gifted.</p>'
       + '<h3>Welcoming First-Time Chatters</h3>'
       + '<p>Tick <strong>Someone chats for the first time this stream</strong> and the command runs once for each viewer, the first time they say anything. Their name is <code>{user}</code>, so a chat message like <code>Welcome in {user}!</code> greets them. It resets when you start a new stream (a quick reconnect counts as the same stream), and you and anyone on your ignore list are skipped.</p>'
       + '<h3>Ad Breaks</h3>'
       + '<p>The same list has three ad triggers: <strong>Ads are coming up</strong>, <strong>Ads start</strong> and <strong>Ads finish</strong>. They are separate on purpose, so you can warn chat, say something as the break begins, and welcome people back — or use only the one you want.</p>'
       + '<p><code>{adduration}</code> is how many seconds the break runs for. <code>{adnextin}</code> is how long until it starts, which only means anything on the warning.</p>'
-      + '<p>Set how far ahead the warning fires in the <strong>Warn … seconds before an ad break</strong> box. There is one ad schedule, so that setting is shared by every command.</p>'
+      + '<p>Tick <strong>Ads are coming up</strong> and a box appears under it: <strong>Run it … seconds before the ad starts</strong>. There is one ad schedule, so that timing is shared by every command.</p>'
       + '<p>Two things worth knowing, both down to what Twitch does and does not tell an app. Twitch has no “an ad is coming” event, so SPARK watches your ad schedule instead — if you snooze a break after the warning has already gone out, chat has been told about an ad that is no longer coming. And nothing reports that a break has ended, so <strong>Ads finish</strong> is worked out from the start time plus the length Twitch reported. A break you cut short by hand will finish a little late.</p>'
       + '<p>These need a Twitch permission added in this release. If a warning appears at the top of the tab, go to <strong>Settings</strong>, click <strong>Log out</strong>, then connect again — a plain reconnect reuses the old permissions.</p>'
       + '<p>Nobody types anything for these, so cooldowns and permission do not apply. The starter pack includes a ready-made <code>!raidthanks</code> that thanks the raider in chat and shows their picture on stream.</p>'
@@ -546,6 +554,21 @@ const HELP_CONTENT = {
       + '<h3>Testing and OBS</h3>'
       + '<p>Use the <strong>Test</strong> buttons to fire a message or alert on the preview and on your live overlay. When you like it, copy the widget <strong>URL</strong> and add it as a Browser Source in OBS.</p>'
   },
+  master: {
+    title: 'Master Overlay',
+    html: '<h3>Overview</h3>'
+      + '<p>One browser source that shows several tools at once: wheel, giveaway, timers, tasks, pomodoro, goals, check-ins, now playing, chat, counters, the song queue and your D.I.Y widgets. Add it in your streaming software, sized 1920 × 1080, and arrange everything from this tab.</p>'
+      + '<h3>More than one</h3>'
+      + '<p>Click <strong>+ New</strong> to make another Master Overlay, with its own tools, layout and URL. Put a different one in each scene. <strong>Make a copy</strong> starts a new one from the one you are on. The first one keeps the plain URL, so setups from before keep working.</p>'
+      + '<h3>Arranging the boxes</h3>'
+      + '<ul>'
+      + '<li>Tick a tool on the left to put its box on the picture.</li>'
+      + '<li>Drag a box to move it. Drag the square on its corner to resize it.</li>'
+      + '<li>Boxes snap to a 10 px grid. Hold <strong>Shift</strong> while dragging to place them freely.</li>'
+      + '<li>Click a box to type its exact position and size instead.</li>'
+      + '</ul>'
+      + '<p>Changes show on stream straight away. The first time, SPARK copies the layout your Master Overlay already had, so nothing moves.</p>'
+  },
   broadcast: {
     title: 'Broadcast',
     html: '<h3>Overview</h3>'
@@ -634,7 +657,7 @@ const HELP_CONTENT = {
       + '<p>Turn a tool off and it stops answering chat commands and channel point redeems. Viewers who try get the message you set next to it. Changes save the moment you tick a box.</p>'
       + '<p>Redeems still spend the viewer\'s points even when the tool is off, so disable the reward in your Twitch dashboard too if you want it fully stopped.</p>'
       + '<h3>Command Manual</h3>'
-      + '<p><strong>Copy Manual</strong> copies every chat command SPARK answers to as a list ready to paste into Discord, grouped into Everyone, Followers, Subscribers, Mods and Broadcaster. It includes the built-in commands from every tab and your own commands from the Commands tab.</p>'
+      + '<p><strong>Copy Manual</strong> copies every chat command SPARK answers to as a list ready to paste into Discord, grouped into Everyone, Followers, Subscribers, VIPs, Mods and Broadcaster. It includes the built-in commands from every tab and your own commands from the Commands tab.</p>'
       + '<p>Pick <strong>Only commands that are switched on</strong> to leave out tools turned off under Tool Availability and commands you have switched off, or <strong>All commands</strong> to list everything.</p>'
       + '<p>Your own commands show the <strong>What it does</strong> line from the Commands tab, so fill that in for each one. Commands that only run on their own, like a raid thank-you, are left out unless they have a What it does line.</p>'
       + '<p>A Discord message holds 2000 characters. If the manual is longer it is split, and you get a button for each part to paste one after the other.</p>'
@@ -857,7 +880,7 @@ async function boot(){
   // already applied a cached copy to avoid a flash; this corrects it if the
   // two ever disagree, which happens the first time a profile with a different
   // theme is loaded.
-  applyTheme(store.settings.theme);
+  applyTheme(store.settings.theme, store.settings.accentCustom);
 
   // One-time migration: Chat's per-tab bot ignore list → global Settings list.
   // Idempotent (dedupes), so a failed save just retries next boot.
@@ -913,10 +936,18 @@ async function boot(){
   // it checks for command collisions against Counters, Goals and the rest.
   await initTab('commands', initCommands);
   await initTab('broadcast', initBroadcast);
+  await initTab('master', initMaster);
   await initTab('quotes', initQuotes);
   await initTab('dates', initDates);
   // The recap card sits at the top of the Credits tab, so it runs after it.
   await initTab('credits', initRecap);
+  // Home last: it reads the recap above for bits, and its buttons drive the
+  // Wheel and Broadcast tabs, so those should exist first. Its own fetches
+  // run in the background.
+  await initTab('home', initHome);
+  // Settings has to be built first: the hotkey card goes into a slot there.
+  await initTab('settings', initMarkers);
+  try{ initLayouts(); }catch(e){ console.error('tab layouts:', e); }
   try{ initNotes(); }catch(e){ slog('boot', 'notes failed: ' + e); }
 
   // Scope check runs after every tab exists — "Reconnect now" jumps to Settings,

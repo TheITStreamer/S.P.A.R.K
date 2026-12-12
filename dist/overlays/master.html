@@ -7,65 +7,12 @@
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{width:100%;height:100%;background:transparent;overflow:hidden}
 
-/* Editor accent — recoloured live from Settings (set_master_border) */
-:root{
-  --acc-border:rgba(255,200,61,.85);
-  --acc-bg:rgba(255,200,61,.25);
-  --acc-text:#ffc83d;
-  --acc-tri:rgba(255,200,61,.9);
-}
-
 .panel{
   position:fixed;
-  border:2px solid transparent;
-  border-radius:10px;
   overflow:hidden;
   display:none;
-  min-width:120px;
-  min-height:80px;
-  transition:border-color .2s ease, box-shadow .2s ease;
 }
 .panel.visible{ display:block; }
-.panel:hover{
-  border-color:var(--acc-border);
-  box-shadow:0 4px 24px rgba(0,0,0,.4);
-}
-
-/* Drag handle bar — only visible on hover so it doesn't clutter the stream */
-.panel-handle{
-  position:absolute;top:0;left:0;right:14px;height:20px;
-  background:var(--acc-bg);
-  cursor:move;z-index:10;
-  display:flex;align-items:center;padding:0 6px;
-  opacity:0;transition:opacity .2s;
-  font-size:.65rem;color:var(--acc-text);letter-spacing:.12em;user-select:none;
-  text-shadow:0 1px 2px rgba(0,0,0,.6);
-  touch-action:none;
-}
-.panel:hover .panel-handle{ opacity:1; }
-
-/* Resize handle — bottom-right corner */
-.panel-resize{
-  position:absolute;bottom:0;right:0;width:18px;height:18px;
-  cursor:se-resize;z-index:10;
-  opacity:0;transition:opacity .2s;
-  touch-action:none;
-}
-.panel:hover .panel-resize{ opacity:1; }
-.panel-resize::after{
-  content:'';position:absolute;bottom:3px;right:3px;
-  width:0;height:0;
-  border-left:9px solid transparent;
-  border-bottom:9px solid var(--acc-tri);
-}
-
-/* While dragging/resizing: iframes must not swallow the pointer, and the
-   panel stays visibly active. */
-body.editing iframe{ pointer-events:none; }
-body.editing{ user-select:none; }
-body.editing .panel.active{ border-color:var(--acc-border); box-shadow:0 4px 24px rgba(0,0,0,.4); }
-body.editing .panel.active .panel-handle,
-body.editing .panel.active .panel-resize{ opacity:1; }
 
 iframe{
   width:100%;height:100%;
@@ -77,51 +24,35 @@ iframe{
 <body>
 
 <div class="panel" id="panel-wheel" data-tool="wheel">
-  <div class="panel-handle">⠿ WHEEL</div>
   <iframe data-src="/wheel" allowtransparency="true"></iframe>
-  <div class="panel-resize"></div>
 </div>
 
 <div class="panel" id="panel-giveaway" data-tool="giveaway">
-  <div class="panel-handle">⠿ GIVEAWAY</div>
   <iframe data-src="/giveaway" allowtransparency="true"></iframe>
-  <div class="panel-resize"></div>
 </div>
 
 <div class="panel" id="panel-timers" data-tool="timers">
-  <div class="panel-handle">⠿ TIMERS</div>
   <iframe data-src="/timers" allowtransparency="true"></iframe>
-  <div class="panel-resize"></div>
 </div>
 
 <div class="panel" id="panel-tasks" data-tool="tasks">
-  <div class="panel-handle">⠿ TASKS</div>
   <iframe data-src="/tasks" allowtransparency="true"></iframe>
-  <div class="panel-resize"></div>
 </div>
 
 <div class="panel" id="panel-pomodoro" data-tool="pomodoro">
-  <div class="panel-handle">⠿ POMODORO</div>
   <iframe data-src="/pomodoro" allowtransparency="true"></iframe>
-  <div class="panel-resize"></div>
 </div>
 
 <div class="panel" id="panel-goals" data-tool="goals">
-  <div class="panel-handle">⠿ GOALS</div>
   <iframe data-src="/goals" allowtransparency="true"></iframe>
-  <div class="panel-resize"></div>
 </div>
 
 <div class="panel" id="panel-checkins" data-tool="checkins">
-  <div class="panel-handle">⠿ CHECK-INS</div>
   <iframe data-src="/checkins" allowtransparency="true"></iframe>
-  <div class="panel-resize"></div>
 </div>
 
 <div class="panel" id="panel-nowplaying" data-tool="nowplaying">
-  <div class="panel-handle">⠿ NOW PLAYING</div>
   <iframe data-src="/nowplaying" allowtransparency="true"></iframe>
-  <div class="panel-resize"></div>
 </div>
 
 <script type="module">
@@ -137,40 +68,53 @@ const DEFAULTS = {
   goals:    { x:20,  y:window.innerHeight-120, w:440, h:80 },
   checkins:   { x: window.innerWidth-420, y: window.innerHeight-220, w:400, h:200 },
   nowplaying: { x: 20, y: window.innerHeight-140, w:440, h:120 },
+  chat:       { x: 20, y: 440, w:460, h:600 },
+  counters:   { x: window.innerWidth-440, y:20, w:420, h:420 },
+  srqueue:    { x: window.innerWidth-480, y: window.innerHeight-320, w:460, h:300 },
 };
+const DIY_DEFAULT = { x:750, y:330, w:420, h:420 };
+function defaultFor(tool){ return DEFAULTS[tool] || DIY_DEFAULT; }
 
-// ── Persist positions to localStorage ─────────────────────────────────────────
-function loadLayouts(){
-  try{ return JSON.parse(localStorage.getItem('spark-master-layouts')||'{}'); }
+// Boxes beyond the eight built into this page (chat, counters, the song queue
+// and each D.I.Y widget, "diy:<id>") are added the first time SPARK names
+// them. Only names of that shape are accepted.
+function srcFor(tool){
+  if(/^diy:[A-Za-z0-9_-]{1,64}$/.test(tool)) return '/diy?id=' + encodeURIComponent(tool.slice(4));
+  if(/^[a-z]{2,20}$/.test(tool)) return '/' + tool;
+  return '';
+}
+function panelFor(tool){
+  let panel = document.querySelector('.panel[data-tool="' + CSS.escape(tool) + '"]');
+  if(panel) return panel;
+  const src = srcFor(tool);
+  if(!src) return null;
+  panel = document.createElement('div');
+  panel.className = 'panel';
+  panel.dataset.tool = tool;
+  const frame = document.createElement('iframe');
+  frame.dataset.src = src;
+  frame.setAttribute('allowtransparency', 'true');
+  panel.appendChild(frame);
+  document.body.appendChild(panel);
+  applyLayout(panel, defaultFor(tool));
+  return panel;
+}
+
+// ── Box positions ────────────────────────────────────────────────────────────
+// SPARK's Master Overlay tab is where the boxes are moved. Its layout arrives
+// in the snapshot and as live "layouts" events. Before SPARK has one, this page
+// keeps the positions it saved in this browser source and offers them to
+// SPARK once, so the tab starts from what is already on stream.
+function loadLocalLayouts(){
+  try{ return JSON.parse(localStorage.getItem('spark-master-layouts')||'{}') || {}; }
   catch(e){ return {}; }
-}
-function saveLayouts(layouts){
-  localStorage.setItem('spark-master-layouts', JSON.stringify(layouts));
-}
-
-// ── Editor accent colour (from Settings) ──────────────────────────────────────
-function hexRgba(hex, a){
-  hex = String(hex||'#ffc83d').replace('#','');
-  if(hex.length===3) hex = hex.split('').map(c=>c+c).join('');
-  const r=parseInt(hex.substr(0,2),16)||0, g=parseInt(hex.substr(2,2),16)||0, b=parseInt(hex.substr(4,2),16)||0;
-  return `rgba(${r},${g},${b},${a})`;
-}
-function applyAccent(color){
-  if(!color) return;
-  const s = document.documentElement.style;
-  s.setProperty('--acc-border', hexRgba(color,.85));
-  s.setProperty('--acc-bg',     hexRgba(color,.25));
-  s.setProperty('--acc-text',   color);
-  s.setProperty('--acc-tri',    hexRgba(color,.9));
 }
 
 // ── Visibility state (per tool) ────────────────────────────────────────────────
 // All start hidden; the server snapshot restores the saved Settings choices.
 // Hidden panels don't load their iframe at all — no wasted long-polls/CPU.
-const visibility = { wheel:false, giveaway:false, timers:false, tasks:false, pomodoro:false, goals:false, checkins:false, nowplaying:false };
 function applyVisibility(tool, visible){
-  visibility[tool] = visible;
-  const panel = document.getElementById('panel-'+tool);
+  const panel = visible ? panelFor(tool) : document.querySelector('.panel[data-tool="' + CSS.escape(tool) + '"]');
   if(!panel) return;
   panel.classList.toggle('visible', visible);
   const frame = panel.querySelector('iframe');
@@ -190,83 +134,62 @@ function applyLayout(panel, layout){
   panel.style.height = layout.h + 'px';
 }
 
-// ── Drag + resize ─────────────────────────────────────────────────────────────
-// Pointer capture: every move/up event is delivered to the handle no matter
-// where the cursor is, so an iframe cannot swallow the mouseup and leave the
-// drag stuck to the cursor. Positions/sizes snap to a 10px grid; hold Shift
-// for free movement.
-const GRID = 10;
-const snap = v => Math.round(v/GRID)*GRID;
-
-function makeEditable(panel, handle, layouts, isResize){
-  handle.addEventListener('pointerdown', e=>{
-    e.preventDefault();
-    handle.setPointerCapture(e.pointerId);
-    document.body.classList.add('editing');
-    panel.classList.add('active');
-    const startX=e.clientX, startY=e.clientY;
-    const startL=panel.offsetLeft, startT=panel.offsetTop;
-    const startW=panel.offsetWidth, startH=panel.offsetHeight;
-
-    const onMove = ev=>{
-      const free = ev.shiftKey;
-      if(isResize){
-        let w = Math.max(120, startW + ev.clientX - startX);
-        let h = Math.max(80,  startH + ev.clientY - startY);
-        if(!free){ w = snap(w); h = snap(h); }
-        panel.style.width  = w + 'px';
-        panel.style.height = h + 'px';
-      } else {
-        let x = Math.max(0, startL + ev.clientX - startX);
-        let y = Math.max(0, startT + ev.clientY - startY);
-        if(!free){ x = snap(x); y = snap(y); }
-        panel.style.left = x + 'px';
-        panel.style.top  = y + 'px';
-      }
-    };
-    const onUp = ()=>{
-      try{ handle.releasePointerCapture(e.pointerId); }catch(_){}
-      handle.removeEventListener('pointermove', onMove);
-      handle.removeEventListener('pointerup', onUp);
-      handle.removeEventListener('pointercancel', onUp);
-      document.body.classList.remove('editing');
-      panel.classList.remove('active');
-      const tool = panel.dataset.tool;
-      layouts[tool] = layouts[tool]||{...DEFAULTS[tool]};
-      layouts[tool].x = panel.offsetLeft;
-      layouts[tool].y = panel.offsetTop;
-      layouts[tool].w = panel.offsetWidth;
-      layouts[tool].h = panel.offsetHeight;
-      saveLayouts(layouts);
-    };
-    handle.addEventListener('pointermove', onMove);
-    handle.addEventListener('pointerup', onUp);
-    handle.addEventListener('pointercancel', onUp);
+// ── Boot ──────────────────────────────────────────────────────────────────────
+const allPanels = () => document.querySelectorAll('.panel');
+function applyAll(layouts){
+  allPanels().forEach(panel=>{
+    const tool = panel.dataset.tool;
+    const l = (layouts && layouts[tool]) || defaultFor(tool);
+    applyLayout(panel, l);
   });
 }
+const local = loadLocalLayouts();
+applyAll(local);
 
-// ── Boot ──────────────────────────────────────────────────────────────────────
-const layouts = loadLayouts();
-const panels = document.querySelectorAll('.panel');
-panels.forEach(panel=>{
-  const tool = panel.dataset.tool;
-  const layout = layouts[tool] || DEFAULTS[tool];
-  applyLayout(panel, layout);
-  makeEditable(panel, panel.querySelector('.panel-handle'), layouts, false);
-  makeEditable(panel, panel.querySelector('.panel-resize'), layouts, true);
-});
+let seeded = false;
+function offerLocalLayout(){
+  if(seeded) return;
+  seeded = true;
+  const all = {};
+  allPanels().forEach(panel=>{ const t = panel.dataset.tool; if(DEFAULTS[t]) all[t] = local[t] || DEFAULTS[t]; });
+  fetch('/master/seed', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(all) }).catch(()=>{});
+}
 
-// Visibility + accent colour from the app
+// ── Which Master Overlay this is ─────────────────────────────────────────────
+// SPARK can have several Master Overlays, each with its own tools and layout.
+// This page shows the one named by ?id= in its address; with none it is the
+// first one, "main", which is also the address older setups already use.
+const myId = new URLSearchParams(location.search).get('id') || 'main';
+let setsKnown = false;
+function applySet(sets){
+  setsKnown = true;
+  const mine = sets[myId] || null;
+  const tools = (mine && mine.tools) || {};
+  Object.keys(tools).forEach(t => { if(tools[t] === true) panelFor(t); });
+  // The first Master Overlay may have no layout in SPARK yet. It keeps the one
+  // this browser source saved and offers it to SPARK.
+  if(mine && !mine.layouts && myId === 'main'){ applyAll(local); offerLocalLayout(); }
+  else applyAll((mine && mine.layouts) || {});
+  allPanels().forEach(panel=>{ const t = panel.dataset.tool; applyVisibility(t, tools[t] === true); });
+}
+
+// Visibility and box positions from the app
 setTool('master');
-on('visibility', ev=>{
-  if(ev.tool) applyVisibility(ev.tool, !!ev.visible);
+on('sets', ev=>{
+  if(ev.sets && typeof ev.sets === 'object') applySet(ev.sets);
 });
-on('master-style', ev=>{
-  applyAccent(ev.borderColor);
+on('visibility', ev=>{
+  if(!setsKnown && ev.tool) applyVisibility(ev.tool, !!ev.visible);
+});
+on('layouts', ev=>{
+  if(!setsKnown && ev.layouts && typeof ev.layouts === 'object') applyAll(ev.layouts);
 });
 on('_snapshot', s=>{
   if(!s) return;
-  if(s.borderColor) applyAccent(s.borderColor);
+  if(s.sets && typeof s.sets === 'object'){ applySet(s.sets); return; }
+  // An older SPARK without Master Overlay sets: one layout for every page.
+  if(s.layouts && typeof s.layouts === 'object') applyAll(s.layouts);
+  else if(myId === 'main') offerLocalLayout();
   if(s.visibility){
     Object.entries(s.visibility).forEach(([tool, visible])=>{
       applyVisibility(tool, visible);

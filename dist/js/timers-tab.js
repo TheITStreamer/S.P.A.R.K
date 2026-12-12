@@ -8,7 +8,7 @@ const dialog = window.__TAURI__.dialog;
 
 // Each timer: {id, name, duration, mode:'down'|'up', font, color,
 //   startSound, endSound, endMessage, rewardId, anyRedeem, autoResume,
-//   hideWhenIdle, _remaining, _running, _interval, _doneAt, wasRunning}
+//   hideWhenIdle, categories, _remaining, _running, _interval, _doneAt, wasRunning}
 //
 // Auto timers additionally carry {auto:true, autoText, nameTemplate, autoRemove,
 // cfgId, cfgTitle, cfgColor}. Their number is NOT stored — it's derived from list
@@ -25,6 +25,7 @@ const CONFIG_DEFAULTS = {
   font:'Roboto Mono', color:'#ffc83d', tagColor:'#ffc83d',
   startSound:null, endSound:null, endMessage:'',
   maxConcurrent:10, autoRemove:true, hideWhenIdle:false,
+  categories:'',     // comma separated; empty means any category
 };
 // Settings that apply across every config rather than per reward.
 const GLOBAL_DEFAULTS = { numberOverlay:true, chatConfirm:true, overallMax:20 };
@@ -134,6 +135,28 @@ function say(msg){
   invoke('twitch_send_chat_message',{ message: msg }).catch(()=>{});
 }
 
+// ── Category rule ─────────────────────────────────────────────────────────────
+// A timer, or an auto timer config, can list the categories it belongs to
+// (comma separated, matched loosely like the Commands tab: "zelda" matches
+// "The Legend of Zelda"). Outside them, redeems, chat commands and the Commands
+// tab cannot start it. The Play button here always can: that is the streamer
+// choosing to. If the category cannot be read (Twitch not connected or not
+// answering), nothing is blocked, so a hiccup never stops a paid redeem.
+
+function catList(v){ return String(v || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean); }
+
+async function categoryAllows(cats){
+  const list = catList(cats);
+  if(!list.length || !store.twitch.connected) return true;
+  let game;
+  try{ const si = await invoke('twitch_get_stream_info'); game = String((si && si.game) || '').toLowerCase(); }
+  catch(e){ return true; }
+  if(!game) return false;
+  return list.some(c => game.includes(c));
+}
+
+function catLabel(cats){ return catList(cats).join(', '); }
+
 function startTimer(t){
   if(t._running) return;
   if(t.startSound) playAudioFile(t.startSound);
@@ -195,7 +218,7 @@ window.addEventListener('spark-action', e => {
   const want = String(d.target || '').toLowerCase();
   const t = want ? timers.find(x => String(x.name||'').toLowerCase() === want) : timers[0];
   if(!t) return;
-  if(d.action === 'start')      startTimer(t);
+  if(d.action === 'start')      categoryAllows(t.categories).then(ok => { if(ok) startTimer(t); });
   else if(d.action === 'pause') pauseTimer(t);
   else if(d.action === 'reset') resetTimer(t);
 });
@@ -254,6 +277,9 @@ function buildLeft(){
     <label class="checkrow"><input type="checkbox" id="tmAnyRedeem"> Any redeem starts this timer</label>
     <label class="checkrow mt"><input type="checkbox" id="tmAutoResume"> Auto-resume when SPARK opens</label>
     <div class="hint">Saves timer position between sessions and restarts automatically on open.</div>
+    <label class="mt">Only in these categories (optional)</label>
+    <input type="text" id="tmCats" placeholder="e.g. Fields of Mistria, Stardew">
+    <div class="hint">Comma separated. In other categories, redeems and chat commands cannot start it. The Play button always can.</div>
     <label class="checkrow mt"><input type="checkbox" id="tmHideIdle"> Only show on overlay while running</label>
     <div class="hint">Keeps it off stream until it is counting. Paused hides it too. A finished timer still shows for ten seconds so its end message can be read.</div>
     <label class="hint">Or use chat command: <code>!timer &lt;name&gt;</code></label>
@@ -326,13 +352,16 @@ function wireTimerEvents(){
       if(toolBlocked('timers', d.display||d.username)) return;
       const name=msg.slice(7).trim().toLowerCase();
       const t=timers.find(x=>x.name.toLowerCase()===name);
-      if(t){ resetTimer(t); startTimer(t); }
+      if(t) categoryAllows(t.categories).then(ok => {
+        if(ok){ resetTimer(t); startTimer(t); }
+        else say(`⏱ "${displayName(t)}" only runs during ${catLabel(t.categories)}.`);
+      });
       return;
     }
-    handleNumberCommand(d, msg);
+    handleNumberCommand(d, msg).catch(err => console.error("timer command failed:", err));
   });
   // redeems
-  window.addEventListener('spark-redeem',e=>{
+  window.addEventListener('spark-redeem',async e=>{
     const d=e.detail;
     // Auto timers get first look, so a reward wired up here does not also
     // restart an existing timer that happens to share the same reward id.
@@ -343,6 +372,11 @@ function wireTimerEvents(){
     if(cfg){
       try{
         if(toolBlocked('timers', d.user_name)){ noteRedeem(d, cfg, 'tool-off'); return; }
+        if(!(await categoryAllows(cfg.categories))){
+          noteRedeem(d, cfg, 'category');
+          say(`⏱ "${cfg.title}" only works during ${catLabel(cfg.categories)}.`);
+          return;
+        }
         // The viewer's text becomes the timer's name on stream and in chat, so
         // it is checked against Settings > Blocked words first.
         const res=spawnAutoTimer(cfg, maskBlocked(d.user_input||'').text, d.user_name||'');
@@ -357,11 +391,11 @@ function wireTimerEvents(){
     const anyMatch=timers.some(t=>t.anyRedeem||(t.rewardId&&t.rewardId===d.reward_id));
     if(!anyMatch) return;
     if(toolBlocked('timers', d.user_name)) return;
-    timers.forEach(t=>{
-      if(t.anyRedeem||(t.rewardId&&t.rewardId===d.reward_id)){
-        resetTimer(t); startTimer(t);
-      }
-    });
+    for(const t of [...timers]){
+      if(!(t.anyRedeem||(t.rewardId&&t.rewardId===d.reward_id))) continue;
+      if(await categoryAllows(t.categories)){ resetTimer(t); startTimer(t); }
+      else say(`⏱ "${displayName(t)}" only runs during ${catLabel(t.categories)}.`);
+    }
   });
 }
 
@@ -432,6 +466,8 @@ const OUTCOMES = {
     detail:'The viewer typed nothing, so there was no label. Tick <strong>Require viewer to enter text</strong> on this reward in your Twitch dashboard.' },
   'cap-config': { colour:'#ff8f4c', title:'Blocked: this config is full',
     detail:'It has hit its own limit. Raise it in Edit, or clear some timers with !dtm or !ctm.' },
+  'category': { colour:'#ff8f4c', title:'Blocked: wrong category',
+    detail:'This config is set to only run in certain categories, and you are streaming a different one. Change it in Edit.' },
   'cap-overall': { colour:'#ff8f4c', title:'Blocked: overall limit reached',
     detail:'The combined total across every config is at the overall limit. Raise it below, or clear some timers.' },
 };
@@ -587,10 +623,11 @@ function openConfigEditor(cfg){
         +'<div><label>Max timers from this config</label><input id="atEdMax" type="number" min="0" max="99" value="'+(cfg.maxConcurrent||0)+'" style="width:90px"><div style="font-size:.72rem;color:var(--muted);margin-top:3px">0 means no limit of its own</div></div>'
         +'<label style="display:flex;align-items:center;gap:8px;font-size:.85rem;cursor:pointer"><input type="checkbox" id="atEdAutoRemove" '+(cfg.autoRemove?'checked':'')+'>  Remove once finished</label>'
       +'</div>'
+      +'<div style="margin-bottom:10px"><label>Only in these categories (optional)</label><input id="atEdCats" type="text" value="'+esc(cfg.categories||'')+'" placeholder="e.g. Fields of Mistria, Stardew"><div style="font-size:.72rem;color:var(--muted);margin-top:3px">Comma separated. In any other category the redeem is turned away with a chat message. Leave empty for every category.</div></div>'
       +'<label style="display:flex;align-items:center;gap:8px;font-size:.85rem;cursor:pointer;margin-bottom:6px"><input type="checkbox" id="atEdHideIdle" '+(cfg.hideWhenIdle?'checked':'')+'>  Only show on overlay while running</label>'
       +'<div style="font-size:.72rem;color:var(--muted);margin-bottom:16px">Timers from this config stay off stream until they are counting, which suits a config set to wait for !stm. A finished timer still shows for ten seconds so its end message can be read.</div>'
       +'<div style="display:flex;justify-content:flex-end;gap:8px">'
-        +'<button id="atEdSave" style="font-family:inherit;cursor:pointer;border:none;border-radius:8px;font-size:.85rem;font-weight:600;padding:8px 14px;color:#2b1d00;background:#ffc83d">Save</button>'
+        +'<button id="atEdSave" style="font-family:inherit;cursor:pointer;border:none;border-radius:8px;font-size:.85rem;font-weight:600;padding:8px 14px;color:var(--on-gold);background:var(--gold)">Save</button>'
         +'<button id="atEdCancel" style="'+btnG+'">Cancel</button>'
       +'</div>'
     +'</div>';
@@ -629,6 +666,7 @@ function openConfigEditor(cfg){
       cfg.maxConcurrent= Math.max(0, parseInt(document.getElementById('atEdMax').value) || 0);
       cfg.autoRemove   = document.getElementById('atEdAutoRemove').checked;
       cfg.hideWhenIdle = document.getElementById('atEdHideIdle').checked;
+      cfg.categories   = document.getElementById('atEdCats').value.trim();
       cfg.startSound   = startSfx;
       cfg.endSound     = endSfx;
       loadGoogleFont(cfg.font);
@@ -636,7 +674,7 @@ function openConfigEditor(cfg){
       // the duration they were created with rather than jumping mid-countdown.
       timers.filter(t=>t.cfgId===cfg.id).forEach(t=>{
         t.cfgTitle=cfg.title; t.cfgColor=cfg.tagColor; t.nameTemplate=cfg.nameTemplate;
-        t.hideWhenIdle=cfg.hideWhenIdle;
+        t.hideWhenIdle=cfg.hideWhenIdle; t.categories=cfg.categories;
       });
       close();
       renderConfigList(); renderActiveList(); pushOverlay(); persist();
@@ -683,7 +721,7 @@ function spawnAutoTimer(cfg, text, user){
     font:cfg.font, color:cfg.color,
     startSound:cfg.startSound, endSound:cfg.endSound,
     endMessage:cfg.endMessage, rewardId:'', anyRedeem:false, autoResume:false,
-    hideWhenIdle:!!cfg.hideWhenIdle,
+    hideWhenIdle:!!cfg.hideWhenIdle, categories:cfg.categories||'',
     _remaining:cfg.duration, _running:false, _interval:null, _doneAt:null,
   };
   timers.push(t);
@@ -701,7 +739,7 @@ function spawnAutoTimer(cfg, text, user){
 // ── Numbered chat commands (broadcaster + mods only) ──────────────────────────
 const NUM_CMDS={ '!stm':'start', '!ptm':'pause', '!rtm':'reset', '!dtm':'delete' };
 
-function handleNumberCommand(d, msg){
+async function handleNumberCommand(d, msg){
   const parts=msg.split(/\s+/);
   const cmd=(parts[0]||'').toLowerCase();
   if(cmd!=='!ctm' && !(cmd in NUM_CMDS)) return;
@@ -727,13 +765,17 @@ function handleNumberCommand(d, msg){
   if(arg==='all'){
     if(act==='delete'){ say('Use !ctm to remove every timer.'); return; }
     if(!timers.length){ say('No active timers.'); return; }
-    // Snapshot first: reset/start mutate running state as we go.
-    [...timers].forEach(t=>{
+    // Snapshot first: reset/start mutate running state as we go. Timers set to
+    // other categories are left alone and named in the reply.
+    const skipped=[];
+    for(const t of [...timers]){
+      if(act==='pause'){ pauseTimer(t); continue; }
+      if(!(await categoryAllows(t.categories))){ skipped.push(numOf(t)); continue; }
       if(act==='start') startTimer(t);
-      else if(act==='pause') pauseTimer(t);
       else if(act==='reset'){ resetTimer(t); startTimer(t); }
-    });
-    say(`⏱ ${act==='start'?'Started':act==='pause'?'Paused':'Reset'} all ${timers.length} timers.`);
+    }
+    say(`⏱ ${act==='start'?'Started':act==='pause'?'Paused':'Reset'} ${skipped.length?'':'all '}${timers.length-skipped.length} timer${timers.length-skipped.length===1?'':'s'}.`
+      + (skipped.length ? ` Not in this category: ${skipped.join(', ')}.` : ''));
     return;
   }
 
@@ -744,6 +786,10 @@ function handleNumberCommand(d, msg){
   }
   const t=timers[n-1];
   const label=displayName(t);
+  if((act==='start' || act==='reset') && !(await categoryAllows(t.categories))){
+    say(`⏱ Timer ${n} only runs during ${catLabel(t.categories)}.`);
+    return;
+  }
   if(act==='start'){
     if(t._running){ say(`⏱ Timer ${n} is already running.`); return; }
     startTimer(t); say(`⏱ Timer ${n} started: ${label} (${fmtTime(t._remaining)})`);
@@ -781,10 +827,11 @@ function addTimer(){
   const anyRedeem=$('tmAnyRedeem').checked;
   const autoResume=$('tmAutoResume').checked;
   const hideWhenIdle=$('tmHideIdle').checked;
+  const categories=$('tmCats').value.trim();
   const t={
     id:uid(), name, duration:dur, mode, font, color,
     startSound:tmStartSoundFile, endSound:tmEndSoundFile,
-    endMessage:endMsg, rewardId, anyRedeem, autoResume, hideWhenIdle,
+    endMessage:endMsg, rewardId, anyRedeem, autoResume, hideWhenIdle, categories,
     _remaining:mode==='down'?dur:0, _running:false, _interval:null, _doneAt:null,
   };
   timers.push(t);
@@ -805,6 +852,7 @@ function savePreset(){
     rewardId:$('tmRewardSelect').value||'', anyRedeem:$('tmAnyRedeem').checked,
     autoResume:$('tmAutoResume').checked,
     hideWhenIdle:$('tmHideIdle').checked,
+    categories:$('tmCats').value.trim(),
   };
   savedTimers.push(preset);
   persist();
@@ -862,7 +910,7 @@ function renderTimerCard(t){
     : '';
   card.innerHTML=`
     <div class="timer-name-row">
-      <span class="tag" style="background:#ffc83d;color:#1a1400;font-weight:800;min-width:22px;text-align:center" title="Use !stm ${n}, !rtm ${n} etc. in chat">${n}</span>
+      <span class="tag" style="background:var(--gold);color:var(--on-gold);border-color:var(--gold);font-weight:800;min-width:22px;text-align:center" title="Use !stm ${n}, !rtm ${n} etc. in chat">${n}</span>
       <span style="flex:1;font-weight:600">${esc(displayName(t))}</span>
       ${tag}
       <span class="timer-state">${state}</span>
@@ -879,7 +927,10 @@ function renderTimerCard(t){
     </label>
     <label class="checkrow" style="font-size:.78rem">
       <input type="checkbox" data-act="hideidle" ${t.hideWhenIdle?'checked':''}> Only show on overlay while running
-    </label>`;
+    </label>
+    <div class="row" style="margin-top:4px">
+      <input type="text" data-act="cats" value="${esc(t.categories||'')}" placeholder="Only in categories (optional)" title="Comma separated. In other categories, redeems and chat commands cannot start this timer." style="font-size:.78rem;padding:5px 8px">
+    </div>`;
   card.querySelectorAll('button[data-act]').forEach(btn=>{
     btn.addEventListener('click',()=>{
       const act=btn.dataset.act;
@@ -893,6 +944,8 @@ function renderTimerCard(t){
   if(arCb) arCb.addEventListener('change',()=>{ t.autoResume=arCb.checked; persist(); });
   const hiCb=card.querySelector('[data-act="hideidle"]');
   if(hiCb) hiCb.addEventListener('change',()=>{ t.hideWhenIdle=hiCb.checked; pushOverlay(); persist(); });
+  const catIn=card.querySelector('[data-act="cats"]');
+  if(catIn) catIn.addEventListener('change',()=>{ t.categories=catIn.value.trim(); persist(); });
   renderRightPreview();
 }
 

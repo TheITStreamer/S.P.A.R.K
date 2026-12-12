@@ -41,7 +41,7 @@ export const PROFILED_DOMAINS = {
 // Settings keys that belong to a profile. Everything else in settings is global
 // and must survive a switch untouched, most importantly the profile list itself
 // and anything auth related.
-export const PROFILED_SETTING_KEYS = ['toolToggles', 'masterTools', 'masterBorderColor', 'theme'];
+export const PROFILED_SETTING_KEYS = ['toolToggles', 'masterTools', 'masterBorderColor', 'masterOverlays', 'masterLayouts', 'theme', 'accentCustom'];
 
 function uid(){ return Math.random().toString(36).slice(2,10); }
 function clone(v){ return v==null ? v : JSON.parse(JSON.stringify(v)); }

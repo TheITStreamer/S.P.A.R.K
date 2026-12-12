@@ -1,17 +1,15 @@
-// ── Sidebar chrome ───────────────────────────────────────────────────────────
-// Everything about the navigation strip down the left of the window:
+// ── Dock chrome ──────────────────────────────────────────────────────────────
+// Everything about the navigation dock along the bottom of the window:
 //
 //   1. Tab selection.
-//   2. Collapsing the sidebar to icons only.
-//   3. Drag to reorder, so the tools you actually use sit at the top.
+//   2. Compact mode, which hides the labels (saved in settings as sideCollapsed).
+//   3. Drag to reorder, left to right, so the tools you use sit where you want.
 //   4. Ctrl+K to jump straight to a tab by typing.
 //   5. The disabled-tool banner.
 //
-// This used to be a horizontal bar with an overflow menu. Fourteen tabs needed
-// roughly 1800px of row and never had it, so four always collapsed into a "⋯"
-// dropdown — and it was the last four in the DOM, not the four you use least.
-// Stacked vertically they all fit with room to spare, and the whole overflow
-// measure-and-hide pass is gone.
+// Icons are narrow, so the whole set fits on a normal window. On a window too
+// narrow for that, the dock scrolls sideways (CSS in index.html), so every tab
+// stays reachable.
 //
 // The banner is ONE element shared by every tab rather than one per pane:
 // .tab-pane is itself a flex container with a split column layout, so a child
@@ -75,6 +73,9 @@ function applySavedOrder(){
 
   const byId = new Map(tabs.map(t => [t.dataset.tab, t]));
   const ordered = [];
+  // Home goes first when the saved order does not list it; the rule below
+  // would otherwise put it at the far end.
+  if(!want.includes('home') && byId.has('home')){ ordered.push(byId.get('home')); byId.delete('home'); }
   want.forEach(id => { const t = byId.get(id); if(t){ ordered.push(t); byId.delete(id); } });
   byId.forEach(t => ordered.push(t));   // tabs the saved order never knew about
 
@@ -86,7 +87,7 @@ function applySavedOrder(){
 
 function applyCollapsed(on){
   document.body.classList.toggle('side-collapsed', !!on);
-  if(collapseBtn) collapseBtn.title = on ? 'Expand the sidebar' : 'Collapse the sidebar';
+  if(collapseBtn) collapseBtn.title = on ? 'Show the labels' : 'Hide the labels';
   // With labels hidden the icon alone has to say what a tab is.
   tabs.forEach(t => { t.title = on ? tabLabel(t) : ''; });
 }
@@ -110,9 +111,12 @@ function initDrag(){
   tabs.forEach(t => t.addEventListener('mousedown', e => startDrag(e, t)));
 }
 
+// The dock runs left to right, so a drag is measured along X. Only the
+// horizontal position decides the drop spot: the dock is a single row, and
+// letting the pointer drift up off it mid-drag should not cancel anything.
 function startDrag(e, tab){
   if(e.button !== 0) return;
-  const startY = e.clientY;
+  const startX = e.clientX;
   let dragging = false;
   let lastTarget = null;
 
@@ -122,24 +126,24 @@ function startDrag(e, tab){
 
   const move = ev => {
     if(!dragging){
-      if(Math.abs(ev.clientY - startY) < DRAG_THRESHOLD) return;
+      if(Math.abs(ev.clientX - startX) < DRAG_THRESHOLD) return;
       dragging = true;
       tab.classList.add('dragging');
       document.body.classList.add('tab-dragging');
     }
     ev.preventDefault();
 
-    // Which row is the pointer over, and which half of it.
+    // Which icon is the pointer over, and which half of it.
     const over = tabs.find(x => {
       if(x === tab) return false;
       const r = x.getBoundingClientRect();
-      return ev.clientY >= r.top && ev.clientY <= r.bottom;
+      return ev.clientX >= r.left && ev.clientX <= r.right;
     });
     clearMarks();
     lastTarget = null;
     if(!over) return;
     const r = over.getBoundingClientRect();
-    const after = ev.clientY > r.top + r.height / 2;
+    const after = ev.clientX > r.left + r.width / 2;
     over.classList.add(after ? 'drop-after' : 'drop-before');
     lastTarget = { el: over, after };
   };

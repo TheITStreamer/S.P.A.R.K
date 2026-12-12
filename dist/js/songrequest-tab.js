@@ -49,6 +49,8 @@ let cfg = {
   overlayStyle: 'card',
   noShadow: false,
   seekColor: '#ffc83d',
+  fadeOut: false,               // hide the Now Playing overlay a while after each new song
+  fadeAfter: 10,                // seconds
   maxPerUser: 2,
   showQueueOverlay: false,
   // Songs the streamer never wants played. Each entry is
@@ -752,6 +754,8 @@ async function srCmdAllowed(d) {
   if (cfg.srCmdWho === 'broadcaster') return false;
   if (d.is_mod) return true;
   if (cfg.srCmdWho === 'mod') return false;
+  if (d.is_vip) return true;
+  if (cfg.srCmdWho === 'vip') return false;
   if (d.is_sub) return true;
   if (cfg.srCmdWho === 'sub') return false;
   if (cfg.srCmdWho === 'follower') {
@@ -894,6 +898,8 @@ function pushOverlayState() {
       style:     cfg.overlayStyle || 'card',
       noShadow:  !!cfg.noShadow,
       seekColor: cfg.seekColor || '#ffc83d',
+      fadeOut:   !!cfg.fadeOut,
+      fadeAfter: fadeSeconds(),
       requester: currentRequester || '',
     }
   }).catch(() => {});
@@ -902,6 +908,10 @@ function pushOverlayState() {
 // Forces the overlay to re-render immediately (bypassing the title/thumb/
 // playing dedupe above) — used when a style/appearance setting changes so
 // OBS updates right away instead of waiting for the next song change.
+function fadeSeconds() {
+  return Math.min(120, Math.max(3, parseInt(cfg.fadeAfter) || 10));
+}
+
 function forceOverlayRepush() {
   lastPushedTitle = null;
   pushOverlayState();
@@ -997,21 +1007,25 @@ function renderQueue() {
     });
   });
   el.querySelectorAll('button[data-qid]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const removed = queue.find(q => q.id === btn.dataset.qid);
-      queue = queue.filter(q => q.id !== btn.dataset.qid);
-      renderQueue(); persist();
-      slog('queue', 'user removed vid=' + (removed && removed.videoId) + ' lastInserted=' + lastInsertedId);
-      // Streamer pulled the song: give the viewer their points back
-      refundRedemption(removed && removed.redemptionId, 'removed by host');
-      // If this song was already pushed into Pear's queue, pull it back out
-      // and immediately line up the new front item. Fire-and-forget — a
-      // failure just means Pear plays it anyway.
-      if (removed && removed.videoId && removed.videoId === lastInsertedId) {
-        removeFromPearQueue(removed.videoId);
-      }
-    });
+    btn.addEventListener('click', () => removeQueueItem(btn.dataset.qid));
   });
+}
+
+// The streamer pulled a song, from this tab's x or from Home's.
+function removeQueueItem(id) {
+  const removed = queue.find(q => q.id === id);
+  if (!removed) return;
+  queue = queue.filter(q => q.id !== id);
+  renderQueue(); persist();
+  slog('queue', 'user removed vid=' + removed.videoId + ' lastInserted=' + lastInsertedId);
+  // Streamer pulled the song: give the viewer their points back
+  refundRedemption(removed.redemptionId, 'removed by host');
+  // If this song was already pushed into Pear's queue, pull it back out
+  // and immediately line up the new front item. Fire-and-forget — a
+  // failure just means Pear plays it anyway.
+  if (removed.videoId && removed.videoId === lastInsertedId) {
+    removeFromPearQueue(removed.videoId);
+  }
 }
 
 // Remove a videoId from Pear's upcoming queue (searches after the current
@@ -1079,6 +1093,7 @@ function buildLeft() {
   +   '<option value="viewer" '      + (cfg.srCmdWho==='viewer'      ?'selected':'') + '>Everyone</option>'
   +   '<option value="follower" '    + (cfg.srCmdWho==='follower'    ?'selected':'') + '>Followers</option>'
   +   '<option value="sub" '         + (cfg.srCmdWho==='sub'         ?'selected':'') + '>Subscribers</option>'
+  +   '<option value="vip" '         + (cfg.srCmdWho==='vip'         ?'selected':'') + '>VIPs</option>'
   +   '<option value="mod" '         + (cfg.srCmdWho==='mod'         ?'selected':'') + '>Mods only</option>'
   +   '<option value="broadcaster" ' + (cfg.srCmdWho==='broadcaster' ?'selected':'') + '>Broadcaster only</option>'
   +   '</select>'
@@ -1098,6 +1113,9 @@ function buildLeft() {
   +   '<div class="row mt" style="align-items:center;gap:8px"><label style="margin:0">Seek bar colour</label>'
   +   '<input type="color" id="srSeekColor" value="' + esc(cfg.seekColor || '#ffc83d') + '" style="width:46px;height:26px;padding:0;border:none;background:none">'
   +   '<button class="btn-sm" id="srSeekColorReset" title="Back to default">Reset</button></div>'
+  +   '<div class="row mt" style="align-items:center;gap:8px"><label class="checkrow" style="margin:0"><input type="checkbox" id="srFadeOut" ' + (cfg.fadeOut ? 'checked' : '') + '> Fade out after</label>'
+  +   '<input type="number" id="srFadeAfter" value="' + fadeSeconds() + '" min="3" max="120" style="width:70px"' + (cfg.fadeOut ? '' : ' disabled') + '><span class="hint" style="margin:0">seconds</span></div>'
+  +   '<div class="hint">Each new song shows the player, then it fades away. Pausing and resuming does not bring it back.</div>'
   +   '<label class="checkrow mt"><input type="checkbox" id="srShowQueueOverlay" ' + (cfg.showQueueOverlay ? 'checked' : '') + '> Show queue overlay</label>'
   +   '<div class="hint">Add <code>http://localhost:4747/srqueue</code> as a browser source in OBS.</div>'
   +   '<button class="btn-sm btn-gold full mt" id="srSaveSettings">Save Settings</button>'
@@ -1154,6 +1172,12 @@ function buildLeft() {
   $('srNoShadow').addEventListener('change',          e => { cfg.noShadow         = e.target.checked; persist(); forceOverlayRepush(); });
   $('srSeekColor').addEventListener('input',          e => { cfg.seekColor        = e.target.value;   persist(); forceOverlayRepush(); });
   $('srSeekColorReset').addEventListener('click',     () => { cfg.seekColor = '#ffc83d'; $('srSeekColor').value = '#ffc83d'; persist(); forceOverlayRepush(); });
+  $('srFadeOut').addEventListener('change', e => {
+    cfg.fadeOut = e.target.checked; $('srFadeAfter').disabled = !cfg.fadeOut; persist(); forceOverlayRepush();
+  });
+  $('srFadeAfter').addEventListener('change', e => {
+    cfg.fadeAfter = Math.min(120, Math.max(3, parseInt(e.target.value) || 10)); e.target.value = cfg.fadeAfter; persist(); forceOverlayRepush();
+  });
   $('srShowQueueOverlay').addEventListener('change',  e => { cfg.showQueueOverlay = e.target.checked; persist(); pushQueueOverlay(); });
   $('srSaveSettings').addEventListener('click', () => {
     cfg.rewardId           = $('srRewardSelect').value;
@@ -1167,6 +1191,8 @@ function buildLeft() {
     cfg.overlayStyle       = $('srOverlayStyle').value;
     cfg.noShadow           = $('srNoShadow').checked;
     cfg.seekColor          = $('srSeekColor').value || '#ffc83d';
+    cfg.fadeOut            = $('srFadeOut').checked;
+    cfg.fadeAfter          = Math.min(120, Math.max(3, parseInt($('srFadeAfter').value) || 10));
     cfg.showQueueOverlay   = $('srShowQueueOverlay').checked;
     persist(); pushQueueOverlay(); forceOverlayRepush();
     const btn = $('srSaveSettings'), o = btn.textContent;
@@ -1255,6 +1281,42 @@ function buildRight() {
   qc.innerHTML = '<h2>Queue<button class="btn-sm btn-ghost" id="srClearQueue" style="margin-left:auto">Clear entire queue</button></h2>'
     + '<div id="srQueue" style="flex:1 1 auto;min-height:0;overflow-y:auto;padding-right:4px"><div class="hint">Queue is empty.</div></div>';
   if (overlayBar) el.insertBefore(qc, overlayBar); else el.appendChild(qc);
+}
+
+// Read-only snapshot for the Home screen's Now Playing card. Titles go
+// through maskBlocked like everything else that leaves this tab, so a blocked
+// word never shows up there either. queue[0] is the playing song when it was
+// a request, so it is left out of "up next".
+export function songSnapshot() {
+  const playingVid = currentSong && currentSong.videoId;
+  const upcoming = queue
+    .filter(q => !playingVid || q.videoId !== playingVid)
+    .map(q => ({ id: q.id, title: maskBlocked(q.title || '').text, requester: q.requester || '' }));
+  return {
+    title:     maskBlocked((currentSong && currentSong.title)  || '').text,
+    artist:    maskBlocked((currentSong && currentSong.artist) || '').text,
+    requester: currentRequester || '',
+    playing:   !!localIsPlaying,
+    position:  localPosition || 0,
+    duration:  localDuration || 0,
+    upcoming,
+  };
+}
+
+// The reward Song Request made for itself. It approves and refunds its own
+// redeems, so Home's redeem queue leaves it out.
+
+// Home's x on an "up next" song. Same as this tab's x: refunds a channel
+// point request and pulls it back out of Pear if it was already sent there.
+export function removeQueuedSong(id) { removeQueueItem(id); }
+
+// Home's quick add: the same path as this tab's "Queue" box, as the host, so
+// it skips cooldowns and per-viewer limits. Takes a song name, a YouTube link
+// or a video id. Resolves true if the song made it into the queue.
+export async function quickAddSong(text) {
+  const before = queue.length;
+  await requestSong(String(text || '').trim(), 'Host', null, true);
+  return queue.length > before;
 }
 
 export function initSongRequest() {

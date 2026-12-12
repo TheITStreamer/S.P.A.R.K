@@ -347,11 +347,8 @@ export function renderPomodoroUI(){
 
   if(!cfg.enabled){
     el.innerHTML=`
-    <div class="card">
-      <h2>🍅 Pomodoro</h2>
-      <label class="checkrow" style="margin-top:0"><input type="checkbox" id="pmEnabled"> Enable Pomodoro timer</label>
-      <div class="hint">Work in focused sprints with breaks in between, with a timer overlay for OBS.</div>
-    </div>`;
+      <label class="checkrow" style="margin-top:0"><input type="checkbox" id="pmEnabled"> Turn on the Pomodoro timer</label>
+      <div class="hint">Work in focused sprints with breaks in between, with a timer overlay for OBS.</div>`;
     const en=$('pmEnabled');
     if(en) en.addEventListener('change',e=>{ cfg.enabled=e.target.checked; renderPomodoroUI(); save(); });
     updatePreviewVisibility();
@@ -359,9 +356,7 @@ export function renderPomodoroUI(){
   }
 
   el.innerHTML=`
-  <div class="card">
-    <h2>🍅 Pomodoro</h2>
-    <label class="checkrow" style="margin-top:0"><input type="checkbox" id="pmEnabled" checked> Enable Pomodoro timer</label>
+    <label class="checkrow" style="margin-top:0"><input type="checkbox" id="pmEnabled" checked> Turn on the Pomodoro timer</label>
     <div id="pomoControls"></div>
     <div class="row mt">
       <label style="flex:1">Mode</label>
@@ -414,8 +409,7 @@ export function renderPomodoroUI(){
       <label class="checkrow"><input type="checkbox" id="pmShowTask"${ov.showTask?' checked':''}> Show focus task</label>
       <label class="checkrow"><input type="checkbox" id="pmShowMode"${ov.showMode?' checked':''}> Show mode name</label>
     </div>
-    <div class="hint" style="margin-top:8px">Chat: !pomo start · pause · resume · skip · reset · mode &lt;name&gt; (mods/broadcaster)</div>
-  </div>`;
+    <div class="hint" style="margin-top:8px">Chat: !pomo start · pause · resume · skip · reset · mode &lt;name&gt; (mods/broadcaster)</div>`;
 
   wireUI();
   renderControls();
@@ -508,7 +502,7 @@ function wireUI(){
   w('pmShowPhase','change',e=>{ cfg.overlay.showPhase=e.target.checked; updatePreview(); save(); });
   w('pmShowTask','change',e=>{ cfg.overlay.showTask=e.target.checked; updatePreview(); save(); });
   w('pmShowMode','change',e=>{ cfg.overlay.showMode=e.target.checked; updatePreview(); save(); });
-  // Master-overlay membership is configured in Settings → Master Overlay.
+  // Whether the pomodoro is on the Master Overlay is set on the Master Overlay tab.
 }
 
 // ── Right-column live preview (mirrors the overlay layout) ────────────────────

@@ -3,6 +3,8 @@ import { $, esc, flash, renderOverlayBar } from './utils.js';
 import { fontOptionsHtml } from './fonts.js';
 import { initPomodoro, renderPomodoroUI, pomoData, pomoTasksChanged } from './pomodoro.js';
 import { uiAlert, uiConfirm, uiPrompt, undoToast, toast } from './ui.js';
+import { foldHtml, wireFolds, pickTilesHtml } from './kit.js';
+import { createStage } from './stage.js';
 
 const { invoke } = window.__TAURI__.core;
 
@@ -32,11 +34,6 @@ let cfg = {
 let tasks = [];
 let nextNum = 1;
 
-// The font list and its stylesheet both moved to fonts.js, which loads every
-// built-in family once for the whole app. Kept as a no-op so the existing call
-// sites do not need touching.
-function preloadFontOptions(){}
-
 // ── Utilities ─────────────────────────────────────────────────────────────────
 function deepMerge(target, source){
   if(!source) return target;
@@ -59,6 +56,8 @@ function hostLabel(){
 
 let saveTimer_k = null;
 function persist(){
+  syncViewerLook();
+  if(stage) stage.refresh();
   clearTimeout(saveTimer_k);
   saveTimer_k = setTimeout(()=>{ invoke('save_tasks',{data:{cfg,tasks,nextNum,pomo:pomoData()}}); },300);
   pushOverlay();
@@ -125,11 +124,7 @@ function addHostTaskFromInput(){
 function doneTask(username, userId, num, isMod, isBroadcaster){
   const t = tasks.find(t=>t.num===num&&(t.userId===userId||isMod||isBroadcaster)&&!t.done);
   if(!t) return;
-  t.done=true; t.doneAt=Date.now();
-  renderTaskList(); persist();
-  if(cfg.completedFade){
-    setTimeout(()=>{ tasks=tasks.filter(x=>x.id!==t.id); renumber(); renderTaskList(); persist(); }, cfg.fadeSecs*1000);
-  }
+  setDone(t, true);
 }
 
 function removeUserTasks(username){
@@ -143,94 +138,137 @@ function clearAllTasks(){
 }
 
 // ── Render helpers ────────────────────────────────────────────────────────────
-// Build a section block for a group of tasks
-function sectionHtml(label, userTasks, isHost){
-  const headerStyle = isHost
-    ? 'color:var(--gold-ink);font-weight:600;font-size:.84rem;padding:6px 0 4px'
-    : 'color:var(--muted);font-weight:600;font-size:.8rem;padding:6px 0 4px;border-top:1px solid var(--row-line);margin-top:4px';
-  return `<div>
-    <div style="${headerStyle}">${esc(label)}</div>
-    ${userTasks.map(t=>`
-      <div class="task-row${t.done?' task-done':''}">
-        <span class="task-num">${t.num}</span>
-        <span class="task-text">${esc(t.text)}</span>
-        <button class="btn-sm btn-ghost" data-id="${t.id}">Remove</button>
-      </div>`).join('')}
+const CHECK_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>';
+const X_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+
+function rowHtml(t){
+  const label = t.done ? 'Mark not done' : 'Mark done';
+  return `<div class="tk-row${t.done?' done':''}">
+    <span class="tk-num">${t.num}</span>
+    <span class="tk-text">${esc(t.text)}</span>
+    <button type="button" class="tk-ib${t.done?' on':''}" data-done="${t.id}" title="${label}" aria-label="${label}">${CHECK_SVG}</button>
+    <button type="button" class="tk-ib" data-del="${t.id}" title="Remove" aria-label="Remove">${X_SVG}</button>
   </div>`;
+}
+
+function sectionHtml(label, list){
+  return `<div class="tk-grp">${esc(label)}</div>${list.map(rowHtml).join('')}`;
+}
+
+// A finished task is removed after the fade time, unless it was un-ticked or
+// removed in the meantime.
+function scheduleFade(t){
+  if(!cfg.completedFade) return;
+  setTimeout(()=>{
+    if(!t.done || !tasks.includes(t)) return;
+    tasks=tasks.filter(x=>x!==t); renumber(); renderTaskList(); persist();
+  }, cfg.fadeSecs*1000);
+}
+
+function setDone(t, done){
+  t.done=done; t.doneAt=done?Date.now():null;
+  renderTaskList(); persist();
+  if(done) scheduleFade(t);
 }
 
 function renderTaskList(){
   const el=$('taskListApp'); if(!el) return;
+  const count=$('tkCount'); if(count) count.textContent=String(tasks.length);
 
   if(!tasks.length){
-    el.innerHTML='<div class="hint">No tasks yet. Viewers can use !task add &lt;task&gt;</div>';
-    updateRightPreview();
-    return;
-  }
-
-  // Separate host tasks from viewer tasks
-  const hostTasks = tasks.filter(t=>t.isHost);
-  const viewerTasks = tasks.filter(t=>!t.isHost);
-
-  // Group viewer tasks by userId
-  const groups = {};
-  const order = [];
-  viewerTasks.forEach(t=>{
-    if(!groups[t.userId]){ groups[t.userId]={display:t.display,tasks:[]}; order.push(t.userId); }
-    groups[t.userId].tasks.push(t);
-  });
-
-  let html='';
-  // Host section always first
-  if(hostTasks.length){
-    html += sectionHtml(hostLabel(), hostTasks, true);
-  }
-  // Viewer groups
-  order.forEach(uid=>{
-    const g=groups[uid];
-    html += sectionHtml('@'+g.display, g.tasks, false);
-  });
-
-  el.innerHTML=html;
-  el.querySelectorAll('button[data-id]').forEach(btn=>{
-    btn.addEventListener('click',()=>{
-      tasks=tasks.filter(t=>t.id!==btn.dataset.id);
-      renumber();
-      renderTaskList(); persist();
+    el.innerHTML='<div class="tk-empty">No tasks yet.</div>';
+  } else {
+    const hostTasks = tasks.filter(t=>t.isHost);
+    const groups = {}, order = [];
+    tasks.filter(t=>!t.isHost).forEach(t=>{
+      if(!groups[t.userId]){ groups[t.userId]={display:t.display,tasks:[]}; order.push(t.userId); }
+      groups[t.userId].tasks.push(t);
     });
-  });
-
-  updateRightPreview();
+    let html='';
+    if(hostTasks.length) html += sectionHtml(hostLabel(), hostTasks);
+    order.forEach(id=>{ html += sectionHtml('@'+groups[id].display, groups[id].tasks); });
+    el.innerHTML=html;
+  }
+  if(stage) stage.refresh();
   pomoTasksChanged();
 }
 
-function updateRightPreview(){
-  const prev=$('tkPreviewList'); if(!prev) return;
-  if(!tasks.length){ prev.innerHTML='<div class="hint">No tasks yet.</div>'; return; }
+// ── Live preview ──────────────────────────────────────────────────────────────
+let stage = null;
 
-  const hostTasks = tasks.filter(t=>t.isHost);
-  const viewerTasks = tasks.filter(t=>!t.isHost);
-  const groups={}, order=[];
-  viewerTasks.forEach(t=>{
-    if(!groups[t.userId]){ groups[t.userId]={display:t.display,tasks:[]}; order.push(t.userId); }
-    groups[t.userId].tasks.push(t);
-  });
-
-  let html='';
-  if(hostTasks.length){
-    html+=`<div style="color:var(--gold-ink);font-size:.76rem;font-weight:600;padding:4px 0 2px">${esc(hostLabel())}</div>`;
-    html+=hostTasks.map(t=>`<div class="tk-prev-row${t.done?' tk-prev-done':''}"><span class="tk-prev-num">${t.num}</span><span class="tk-prev-text">${esc(t.text)}</span></div>`).join('');
-    // Separator — only shown when host has tasks AND there's a viewer section to separate from
-    if(!cfg.overlay.separateBoxes && order.length){
-      html+=`<div style="border-top:${Math.max(1,cfg.hostBox.borderWidth)}px solid ${cfg.hostBox.borderColor};margin:6px 0;opacity:.5"></div>`;
-    }
+// The corner the overlay sits in, for the preview's Close-up view.
+function stageFocus(){
+  const pos = cfg.overlay.separateBoxes ? cfg.hostBox.position : cfg.overlay.position;
+  const w = Number(cfg.hostBox.width) || 320;
+  switch(pos && pos.mode){
+    case 'top-right':    return { x:1920, y:0 };
+    case 'bottom-left':  return { x:0, y:1080 };
+    case 'bottom-right': return { x:1920, y:1080 };
+    case 'custom':       return { x:(Number(pos.x)||0) + w/2, y:(Number(pos.y)||0) + 120 };
+    default:             return { x:0, y:0 };
   }
-  order.forEach(uid=>{
-    const g=groups[uid];
-    html+=`<div style="color:var(--muted);font-size:.72rem;font-weight:600;padding:4px 0 2px;border-top:1px solid rgba(255,255,255,.06);margin-top:2px">@${esc(g.display)}</div>`;
-    html+=g.tasks.map(t=>`<div class="tk-prev-row${t.done?' tk-prev-done':''}"><span class="tk-prev-num">${t.num}</span><span class="tk-prev-user">@${esc(t.display)}</span><span class="tk-prev-text">${esc(t.text)}</span></div>`).join('');
+}
+
+function initStage(){
+  const host=$('tkStage'); if(!host || stage) return;
+  stage = createStage(host, {
+    title: 'Live preview',
+    sources: ()=>{
+      const u = store.overlayUrls || {};
+      const list = [{ url:u.tasks, full:true }];
+      if(pomoData().cfg.enabled) list.push({ url:u.pomodoro, full:true });
+      return list;
+    },
+    focus: stageFocus,
+    empty: ()=> tasks.length ? '' : 'No tasks yet, so the overlay is empty. Add one on the left, or a viewer can type !task add in chat.',
   });
-  prev.innerHTML=html;
+}
+
+// ── Style presets ─────────────────────────────────────────────────────────────
+// A preset sets the colours, border and shape of both boxes. Sizes and
+// positions are left alone.
+const PRESETS = [
+  { id:'classic', name:'Classic', box:{ bg:'#140e28', bgOpacity:88, textColor:'#f5f1ff', headerColor:'#ffc83d', borderColor:'#ffffff', borderWidth:1, shape:'rounded' }, viewer:{ headerColor:'#b8aee0' } },
+  { id:'glass',   name:'Glass',   box:{ bg:'#141620', bgOpacity:80, textColor:'#eef0f6', headerColor:'#c4b9ff', borderColor:'#3a3f52', borderWidth:1, shape:'rounded' } },
+  { id:'bold',    name:'Bold',    box:{ bg:'#9d8cff', bgOpacity:100, textColor:'#0d0f15', headerColor:'#0d0f15', borderColor:'#0d0f15', borderWidth:0, shape:'rounded' } },
+  { id:'minimal', name:'Minimal', box:{ bg:'#000000', bgOpacity:35, textColor:'#ffffff', headerColor:'#ffffff', borderColor:'#ffffff', borderWidth:0, shape:'square' } },
+  { id:'paper',   name:'Paper',   box:{ bg:'#f6f1e3', bgOpacity:100, textColor:'#2b2418', headerColor:'#8a5a12', borderColor:'#2b2418', borderWidth:0, shape:'custom', borderRadius:6 } },
+];
+
+function presetMatches(p){
+  return Object.keys(p.box).every(k=>String(cfg.hostBox[k]).toLowerCase()===String(p.box[k]).toLowerCase());
+}
+
+function applyPreset(p){
+  Object.assign(cfg.hostBox, p.box);
+  Object.assign(cfg.viewerBox, p.box, cfg.overlay.sameLook ? {} : (p.viewer||{}));
+  buildLeft(); renderTaskList(); persist();
+}
+
+function rgba(hex, opacity){
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex||''));
+  if(!m) return hex;
+  const n = parseInt(m[1],16);
+  return `rgba(${n>>16},${(n>>8)&255},${n&255},${Math.max(0,Math.min(100,Number(opacity)))/100})`;
+}
+
+function sampleHtml(b){
+  const r = b.shape==='pill' ? 14 : b.shape==='square' ? 0 : b.shape==='custom' ? Math.min(Number(b.borderRadius)||0, 12) : 8;
+  const border = Number(b.borderWidth) ? `1px solid ${b.borderColor}` : '0';
+  return `<span class="pick-sample" style="background:${rgba(b.bg,b.bgOpacity)};color:${b.textColor};border:${border};border-radius:${r}px"><b style="color:${b.headerColor}">Tasks</b><br>1. Pumpkins<br>2. Reply to DMs</span>`;
+}
+
+function presetsHtml(){
+  const tiles = PRESETS.map(p=>({ id:p.id, name:p.name, sampleHtml:sampleHtml(p.box), on:presetMatches(p) }));
+  if(!tiles.some(t=>t.on)) tiles.push({ id:'custom', name:'Your own', sampleHtml:sampleHtml(cfg.hostBox), on:true });
+  return pickTilesHtml(tiles);
+}
+
+// "Chat's tasks box looks the same as mine": the viewer box copies every
+// look setting from the host box before each save. Positions are separate.
+function syncViewerLook(){
+  if(!cfg.overlay.sameLook) return;
+  BOX_FIELDS.forEach(f=>{ cfg.viewerBox[f.key]=cfg.hostBox[f.key]; });
 }
 
 // ── Visual settings field definitions ──────────────────────────────────────────
@@ -252,7 +290,7 @@ const BOX_FIELDS = [
 const POS_OPTIONS = [['top-left','Top-Left'],['top-right','Top-Right'],['bottom-left','Bottom-Left'],['bottom-right','Bottom-Right'],['custom','Custom']];
 
 function fieldRow(id, label, inputHtml){
-  return `<div class="row mt"><label style="flex:1">${label}</label>${inputHtml}</div>`;
+  return `<div class="row mt"><label style="flex:1" for="${id}">${label}</label>${inputHtml}</div>`;
 }
 
 function boxFieldsHtml(prefix, box){
@@ -266,8 +304,8 @@ function boxFieldsHtml(prefix, box){
   }).join('');
 }
 
-function posFieldsHtml(prefix, pos){
-  let html = fieldRow(`tk${prefix}_posMode`,'Position',
+function posFieldsHtml(prefix, pos, label){
+  let html = fieldRow(`tk${prefix}_posMode`,label||'Position',
     `<select id="tk${prefix}_posMode">${POS_OPTIONS.map(([v,l])=>`<option value="${v}"${pos.mode===v?' selected':''}>${l}</option>`).join('')}</select>`);
   if(pos.mode==='custom'){
     html += fieldRow(`tk${prefix}_posX`,'X (px)',`<input type="number" id="tk${prefix}_posX" value="${pos.x}" style="width:70px">`);
@@ -303,93 +341,132 @@ function wirePosFields(prefix, posObj){
 }
 
 // ── Build UI ──────────────────────────────────────────────────────────────────
-function buildLeft(){
-  const el=$('tasksLeft'); if(!el) return;
-  el.innerHTML=`
-  <div id="pomoCard"></div>
-  <div class="card">
-    <h2>Controls</h2>
-    <div class="row mb">
-      <button class="btn-accent btn-sm" id="tkClearBtn">Clear all tasks</button>
-    </div>
-    <label class="checkrow"><input type="checkbox" id="tkFadeEnabled" checked> Fade completed tasks</label>
-    <div class="row mt">
-      <input type="number" id="tkFadeSecs" value="10" min="1" max="60" style="width:70px"> seconds
-    </div>
-  </div>
-  <div class="card">
-    <h2>Task Limits per user</h2>
-    <label>Viewers</label><input type="number" id="tkMaxViewer" value="3" min="0" style="width:70px">
-    <label class="mt">Followers</label><input type="number" id="tkMaxFollower" value="5" min="0" style="width:70px">
-    <label class="mt">Subscribers</label><input type="number" id="tkMaxSub" value="10" min="0" style="width:70px">
-    <div class="hint">Mods and broadcaster have no limit.</div>
-  </div>
-  <div class="card">
-    <h2>Add host task</h2>
-    <div class="row">
-      <input type="text" id="tkManualText" placeholder="Your task…" style="flex:1">
-      <button class="btn-sm btn-gold" id="tkManualAdd">Add</button>
-    </div>
-  </div>
-  <div class="card">
-    <h2>Visual Settings</h2>
-    <label class="checkrow"><input type="checkbox" id="tkSeparateBoxes"${cfg.overlay.separateBoxes?' checked':''}> Separate host and viewer boxes</label>
+const CUSTOM_KEY = 'spark_tasks_custom';
+function customOpen(){ try{ return localStorage.getItem(CUSTOM_KEY)==='1'; }catch(e){ return false; } }
 
-    ${!cfg.overlay.separateBoxes ? `
-    <div class="mt">
-      <h3 style="margin:10px 0 4px;font-size:.8rem;opacity:.7">Combined box position</h3>
-      ${posFieldsHtml('Combined', cfg.overlay.position)}
-    </div>` : ''}
+function rulesHtml(){
+  return `
+    <div class="row"><label style="flex:1" for="tkMaxViewer">Most tasks a viewer can have at once</label><input type="number" id="tkMaxViewer" value="${cfg.maxViewer}" min="0" style="width:70px"></div>
+    <div class="row mt"><label style="flex:1" for="tkMaxFollower">Followers</label><input type="number" id="tkMaxFollower" value="${cfg.maxFollower}" min="0" style="width:70px"></div>
+    <div class="row mt"><label style="flex:1" for="tkMaxSub">Subscribers</label><input type="number" id="tkMaxSub" value="${cfg.maxSubscriber}" min="0" style="width:70px"></div>
+    <div class="hint">Mods and you have no limit.</div>
+    <label class="checkrow mt"><input type="checkbox" id="tkFadeEnabled"${cfg.completedFade?' checked':''}> Remove finished tasks on their own</label>
+    <div class="row mt"><label for="tkFadeSecs" style="flex:1">After this many seconds</label><input type="number" id="tkFadeSecs" value="${cfg.fadeSecs}" min="1" max="60" style="width:70px"></div>`;
+}
 
-    <div class="mt">
-      <h3 style="margin:12px 0 4px;font-size:.85rem">Host box</h3>
+function lookHtml(){
+  const sep = !!cfg.overlay.separateBoxes, same = !!cfg.overlay.sameLook, open = customOpen();
+  const positions = sep
+    ? posFieldsHtml('Host', cfg.hostBox.position, 'My box position') + posFieldsHtml('Viewer', cfg.viewerBox.position, "Chat's box position")
+    : posFieldsHtml('Combined', cfg.overlay.position, 'Position');
+  return `<section class="card">
+    <h2>Overlay look</h2>
+    <div class="hint" style="margin:0 0 10px">Pick a style. The preview on the right changes with it.</div>
+    <div id="tkPresets">${presetsHtml()}</div>
+    <label class="checkrow mt"><input type="checkbox" id="tkSameLook"${same?' checked':''}> Chat's tasks box looks the same as mine</label>
+    <label class="checkrow"><input type="checkbox" id="tkSeparateBoxes"${sep?' checked':''}> Show my tasks and chat's tasks in separate boxes</label>
+    ${positions}
+    ${fieldRow('tkTextSize','Text size (px)',`<input type="number" id="tkTextSize" value="${cfg.hostBox.fontSize}" min="8" max="48" style="width:70px">`)}
+    <button type="button" class="btn-sm mt" id="tkCustomise" aria-expanded="${open}">${open?'Hide the detailed settings':'Customise every setting'}</button>
+    <div id="tkCustomBox"${open?'':' hidden'}>
+      <h3 class="tk-sub">My tasks box</h3>
       ${boxFieldsHtml('Host', cfg.hostBox)}
-      ${cfg.overlay.separateBoxes ? posFieldsHtml('Host', cfg.hostBox.position) : ''}
-    </div>
-
-    <div class="mt">
-      <h3 style="margin:12px 0 4px;font-size:.85rem">Viewer box</h3>
-      ${boxFieldsHtml('Viewer', cfg.viewerBox)}
-      ${cfg.overlay.separateBoxes ? posFieldsHtml('Viewer', cfg.viewerBox.position) : ''}
-    </div>
-
-    <div class="mt">
-      <h3 style="margin:12px 0 4px;font-size:.85rem">Global overlay</h3>
-      <div class="row mt"><label style="flex:1">Font family</label>
+      ${same ? '' : `<h3 class="tk-sub">Chat's tasks box</h3>${boxFieldsHtml('Viewer', cfg.viewerBox)}`}
+      <h3 class="tk-sub">Whole overlay</h3>
+      <div class="row mt"><label style="flex:1" for="tkOverlayFont">Font</label>
         <select id="tkOverlayFont" style="min-width:160px">
           ${fontOptionsHtml(cfg.overlay.font, { blank:'Default (System)' })}
         </select>
       </div>
-      <div class="row mt"><label style="flex:1">Row spacing (px)</label><input type="number" id="tkRowSpacing" value="${cfg.overlay.rowSpacing}" min="0" max="30" style="width:70px"></div>
-      <div class="row mt"><label style="flex:1">Completed style</label>
+      <div class="row mt"><label style="flex:1" for="tkRowSpacing">Row spacing (px)</label><input type="number" id="tkRowSpacing" value="${cfg.overlay.rowSpacing}" min="0" max="30" style="width:70px"></div>
+      <div class="row mt"><label style="flex:1" for="tkCompletedStyle">Finished tasks</label>
         <select id="tkCompletedStyle">
-          <option value="strikethrough"${cfg.overlay.completedStyle==='strikethrough'?' selected':''}>Strikethrough</option>
-          <option value="fade"${cfg.overlay.completedStyle==='fade'?' selected':''}>Fade</option>
-          <option value="hide"${cfg.overlay.completedStyle==='hide'?' selected':''}>Hide</option>
+          <option value="strikethrough"${cfg.overlay.completedStyle==='strikethrough'?' selected':''}>Crossed out</option>
+          <option value="fade"${cfg.overlay.completedStyle==='fade'?' selected':''}>Faded</option>
+          <option value="hide"${cfg.overlay.completedStyle==='hide'?' selected':''}>Hidden</option>
         </select>
       </div>
     </div>
-  </div>
-  <div class="card" style="margin-bottom:60px">
-    <h2>Task List</h2>
-    <div id="taskListApp"></div>
-  </div>`;
+  </section>`;
+}
+
+function pomoFoldBody(){
+  return `<div id="pomoCard"></div>
+    <div class="row mt" style="font-size:.76rem;color:var(--muted)">
+      <span>Pomodoro overlay URL</span>
+      <input type="text" id="pomoOverlayUrl" readonly style="flex:1;font-size:.75rem" aria-label="Pomodoro overlay URL">
+      <button type="button" class="btn-sm" id="pomoCopyUrl">Copy</button>
+    </div>`;
+}
+
+function buildLeft(){
+  const el=$('tasksLeft'); if(!el) return;
+  const scroll = el.scrollTop;
+  el.innerHTML=`
+  <section class="card">
+    <h2><span style="flex:1">Task list <span class="tag" id="tkCount">0</span></span>
+      <button type="button" class="btn-sm btn-ghost" id="tkClearDone">Clear done</button>
+      <button type="button" class="btn-sm btn-ghost" id="tkClearBtn">Clear all</button></h2>
+    <div class="row">
+      <input type="text" id="tkManualText" placeholder="Add a task for yourself" maxlength="200" style="flex:1" aria-label="New task">
+      <button type="button" class="btn-sm btn-gold" id="tkManualAdd">Add</button>
+    </div>
+    <div id="taskListApp" class="mt"></div>
+    <div class="hint">Viewers add their own with <code>!task add …</code> and tick them off with <code>!task done 2</code>.</div>
+  </section>
+  ${foldHtml('tasks-rules', 'Rules', 'Limits per viewer, auto-remove', rulesHtml())}
+  ${lookHtml()}
+  ${foldHtml('tasks-pomo', 'Pomodoro', 'Focus timer', pomoFoldBody())}`;
+  wireFolds(el);
 
   $('tkClearBtn').addEventListener('click',async()=>{ if(await uiConfirm('Clear all tasks?', { okText:'Clear', danger:true })) clearAllTasks(); });
+  $('tkClearDone').addEventListener('click',()=>{
+    if(!tasks.some(t=>t.done)) return;
+    tasks=tasks.filter(t=>!t.done); renumber(); renderTaskList(); persist();
+  });
+  $('tkManualAdd').addEventListener('click', addHostTaskFromInput);
+  $('tkManualText').addEventListener('keydown', e=>{
+    if(e.key==='Enter'){ e.preventDefault(); addHostTaskFromInput(); }
+  });
+  $('taskListApp').addEventListener('click', e=>{
+    const b = e.target.closest ? e.target.closest('button') : null;
+    if(!b) return;
+    if(b.dataset.done){
+      const t=tasks.find(x=>x.id===b.dataset.done); if(t) setDone(t, !t.done);
+    } else if(b.dataset.del){
+      tasks=tasks.filter(x=>x.id!==b.dataset.del); renumber(); renderTaskList(); persist();
+    }
+  });
+
   $('tkFadeEnabled').addEventListener('change',e=>{ cfg.completedFade=e.target.checked; persist(); });
   $('tkFadeSecs').addEventListener('change',e=>{ cfg.fadeSecs=Math.max(1,+e.target.value); persist(); });
   $('tkMaxViewer').addEventListener('change',e=>{ cfg.maxViewer=Math.max(0,+e.target.value); persist(); });
   $('tkMaxFollower').addEventListener('change',e=>{ cfg.maxFollower=Math.max(0,+e.target.value); persist(); });
   $('tkMaxSub').addEventListener('change',e=>{ cfg.maxSubscriber=Math.max(0,+e.target.value); persist(); });
-  $('tkManualAdd').addEventListener('click', addHostTaskFromInput);
-  $('tkManualText').addEventListener('keydown', e=>{
-    if(e.key==='Enter'){ e.preventDefault(); addHostTaskFromInput(); }
-  });
 
+  $('tkPresets').addEventListener('click', e=>{
+    const b = e.target.closest ? e.target.closest('[data-pick]') : null;
+    const p = b && PRESETS.find(x=>x.id===b.dataset.pick);
+    if(p) applyPreset(p);
+  });
+  $('tkSameLook').addEventListener('change', e=>{
+    cfg.overlay.sameLook = e.target.checked;
+    syncViewerLook(); buildLeft(); renderTaskList(); persist();
+  });
   $('tkSeparateBoxes').addEventListener('change', e=>{
     cfg.overlay.separateBoxes = e.target.checked;
     buildLeft(); renderTaskList(); persist();
   });
+  $('tkTextSize').addEventListener('change', e=>{
+    const v = Math.max(8, Math.min(48, +e.target.value || 15));
+    cfg.hostBox.fontSize = v; cfg.viewerBox.fontSize = v;
+    buildLeft(); renderTaskList(); persist();
+  });
+  $('tkCustomise').addEventListener('click', ()=>{
+    try{ localStorage.setItem(CUSTOM_KEY, customOpen() ? '0' : '1'); }catch(e){}
+    buildLeft(); renderTaskList();
+  });
+
   wireBoxFields('Host','hostBox');
   wireBoxFields('Viewer','viewerBox');
   if(!cfg.overlay.separateBoxes) wirePosFields('Combined', cfg.overlay.position);
@@ -397,14 +474,12 @@ function buildLeft(){
     wirePosFields('Host', cfg.hostBox.position);
     wirePosFields('Viewer', cfg.viewerBox.position);
   }
-  preloadFontOptions();
   $('tkOverlayFont').addEventListener('change', e=>{ cfg.overlay.font=e.target.value; persist(); });
   $('tkRowSpacing').addEventListener('change', e=>{ cfg.overlay.rowSpacing=Math.max(0,+e.target.value); persist(); });
   $('tkCompletedStyle').addEventListener('change', e=>{ cfg.overlay.completedStyle=e.target.value; persist(); });
 
   renderOverlayBar('tkOverlayMode','tkOverlayUrl','tkCopyUrl','tasks',store.overlayUrls);
 
-  // Pomodoro overlay URL (standalone route — not part of master)
   const pu=$('pomoOverlayUrl');
   if(pu){
     pu.value=store.overlayUrls.pomodoro||'';
@@ -413,6 +488,7 @@ function buildLeft(){
   }
 
   renderPomodoroUI(); // pomoCard was just recreated
+  el.scrollTop = scroll;
 }
 
 // Attached exactly once (buildLeft() re-runs on visual-setting changes and
@@ -449,27 +525,23 @@ export async function initTasks(){
   [cfg.hostBox, cfg.viewerBox].forEach(b=>{ if(b && /^var\(/.test(String(b.textColor||''))) b.textColor='#f5f1ff'; });
   if(d.tasks) tasks=d.tasks;
   renumber(); // normalize any gaps in the saved numbering
+  // First run with the "looks the same" switch: on only if the two boxes
+  // already look the same, so nothing on stream changes.
+  if(typeof cfg.overlay.sameLook!=='boolean'){
+    cfg.overlay.sameLook = BOX_FIELDS.every(f=>String(cfg.hostBox[f.key])===String(cfg.viewerBox[f.key]));
+  }
 
   initPomodoro(d.pomo||null, {
     persist,
     getHostTasks: ()=>tasks.filter(t=>t.isHost&&!t.done),
     completeTask: (id)=>{
       const t=tasks.find(t=>t.id===id&&!t.done);
-      if(!t) return;
-      t.done=true; t.doneAt=Date.now();
-      renderTaskList(); persist();
-      if(cfg.completedFade){
-        setTimeout(()=>{ tasks=tasks.filter(x=>x.id!==t.id); renumber(); renderTaskList(); persist(); }, cfg.fadeSecs*1000);
-      }
+      if(t) setDone(t, true);
     },
   });
 
   buildLeft();
   attachChatListener();
-  if($('tkMaxViewer'))   $('tkMaxViewer').value=cfg.maxViewer;
-  if($('tkMaxFollower')) $('tkMaxFollower').value=cfg.maxFollower;
-  if($('tkMaxSub'))      $('tkMaxSub').value=cfg.maxSubscriber;
-  if($('tkFadeEnabled')) $('tkFadeEnabled').checked=cfg.completedFade;
-  if($('tkFadeSecs'))    $('tkFadeSecs').value=cfg.fadeSecs;
+  initStage();
   renderTaskList();
 }

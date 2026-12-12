@@ -9,6 +9,8 @@ import {
 import { playSound as playAudioFile } from './audio.js';
 import { fontChoices } from './fonts.js';
 import { uiAlert, uiConfirm, uiPrompt, undoToast, toast } from './ui.js';
+import { autoFold } from './kit.js';
+import { createStage } from './stage.js';
 
 const { invoke } = window.__TAURI__.core;
 const dialog = window.__TAURI__.dialog;
@@ -27,6 +29,7 @@ const pronounCache = new Map();
 let pronounError = '';
 let assetStatus = null;
 let assetsTimer = null;
+let chatStage = null;
 // Settings a preset never touches: they decide which messages show, or belong to one viewer.
 const KEEP_ON_PRESET = ['ignoreList','customPresets','viewers','filters','trustSeen'];
 function withKept(next){
@@ -56,6 +59,7 @@ function persist(){
   saveTimer = setTimeout(pushNow, 200);
 }
 function pushNow(){
+  if(chatStage) chatStage.refresh();
   invoke('save_chat', { data: cfg });
   // The first-message times are only used here, so the overlay is not sent them.
   const { trustSeen, ...forOverlay } = cfg;
@@ -82,8 +86,8 @@ function markCustom(){
   if(cfg.preset !== 'Custom'){
     cfg.preset = 'Custom';
     document.querySelectorAll('.chPresetBtn').forEach(b=>{
-      b.classList.toggle('btn-gold', b.dataset.preset==='Custom');
-      b.classList.toggle('btn-ghost', b.dataset.preset!=='Custom');
+      b.classList.remove('on');
+      b.setAttribute('aria-pressed', 'false');
     });
   }
 }
@@ -98,16 +102,35 @@ function flashBtn(btn,msg){ if(!btn) return; const o=btn.textContent; btn.textCo
 function on(id,evt,fn){ const el=$(id); if(el) el.addEventListener(evt,fn); }
 
 // ── Preset picker ────────────────────────────────────────────────────────────
+// A tile's sample: two chat lines drawn with the preset's own colours, shape
+// and font, for an everyone and a subscriber message.
+function rgbaOf(hex, opacity){
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex||''));
+  if(!m) return hex || 'transparent';
+  const n = parseInt(m[1],16), a = Number(opacity);
+  return `rgba(${n>>16},${(n>>8)&255},${n&255},${Number.isFinite(a) ? Math.max(0,Math.min(1,a)) : 1})`;
+}
+function sampleLine(role, name, text){
+  const r = role || {};
+  const none = r.shape === 'none';
+  const radius = r.shape === 'pill' ? 10 : (r.shape === 'square' || none) ? 0 : 6;
+  const border = !none && Number(r.borderWidth) ? `1px solid ${r.borderColor}` : '0';
+  return `<span class="pick-sample" style="background:${none ? 'transparent' : rgbaOf(r.bgColor, r.bgOpacity)};border:${border};border-radius:${radius}px;font-family:'${esc(r.font||'Segoe UI')}',sans-serif;font-weight:${Number(r.fontWeight)||600};margin-top:3px"><b style="color:${r.usernameColor||'#fff'}">${name}</b> <span style="color:${r.textColor||'#fff'}">${text}</span></span>`;
+}
+function presetSample(name){
+  const p = applyPreset(name);
+  return sampleLine(p.roles.everyone, 'pixelpanda', 'hi chat!') + sampleLine(p.roles.subscriber, 'moss_witch', 'GG!');
+}
 function presetPickerHtml(){
   const names = Object.keys(PRESETS);
   const customNames = Object.keys(cfg.customPresets||{});
   return `<div class="card">
-    <h2>Style Preset</h2>
-    <div class="hint">Pick a full look, then fine-tune anything below. Every field can be overridden. Spans everything from Serious to Bland to full Cutesy.</div>
-    <div class="row mt" style="flex-wrap:wrap;gap:6px">
-      ${names.map(n=>`<button class="btn-sm chPresetBtn ${cfg.preset===n?'btn-gold':'btn-ghost'}" data-preset="${esc(n)}">${esc(n)}</button>`).join('')}
-      <button class="btn-sm chPresetBtn ${cfg.preset==='Custom'?'btn-gold':'btn-ghost'}" data-preset="Custom">Custom</button>
+    <h2>Style</h2>
+    <div class="hint" style="margin:0 0 10px">Pick a look. Everything in the sections below can still be changed.</div>
+    <div class="pick-grid">
+      ${names.map(n=>`<button type="button" class="pick-tile chPresetBtn${cfg.preset===n?' on':''}" data-preset="${esc(n)}" aria-pressed="${cfg.preset===n}"><span class="pick-stage">${presetSample(n)}</span><span class="pick-name">${esc(n)}</span></button>`).join('')}
     </div>
+    ${cfg.preset==='Custom' ? '<div class="hint mt">You are using your own changes on top of a style.</div>' : ''}
     ${customNames.length?`<div class="hint mt">Your saved presets</div>
     <div class="row mt" style="flex-wrap:wrap;gap:6px">
       ${customNames.map(n=>`<span class="row" style="gap:2px">
@@ -939,19 +962,34 @@ export async function initChat(){
 
   buildLeft();
 
-  const frame = $('chatPreviewFrame');
-  const urls = store.overlayUrls||{};
+  autoFold($('chatLeft'), { id:'chat', keep:['Style'] });
+
   // Demo (looping showcase of every role + alerts) vs Live (real chat, exactly
   // what the OBS browser source shows). Demo is the default.
-  function setPreviewMode(demo){
-    if(frame && urls.chat) frame.src = urls.chat + (demo ? '?demo=1' : '');
-    const db=$('chPrevDemo'), lb=$('chPrevLive');
-    if(db){ db.classList.toggle('btn-gold', demo);  db.classList.toggle('btn-ghost', !demo); }
-    if(lb){ lb.classList.toggle('btn-gold', !demo); lb.classList.toggle('btn-ghost', demo); }
+  let demo = true;
+  chatStage = createStage($('chStage'), {
+    title: 'Live preview',
+    sizeKey: 'chat',
+    toolsHtml: `<div class="stg-seg" role="group" aria-label="What to show">
+      <button type="button" id="chPrevDemo" class="on">Demo</button>
+      <button type="button" id="chPrevLive">Live chat</button></div>`,
+    sources: ()=>{
+      const urls = store.overlayUrls || {};
+      const l = cfg.layout || {};
+      const up = l.direction !== 'down';
+      const side = l.align === 'right' ? 'r' : l.align === 'center' ? 'c' : 'l';
+      return [{ url: urls.chat ? urls.chat + (demo ? '?demo=1' : '') : '',
+        w: (Number(l.width) || 460) + 2 * (Number(l.padding) || 0), h: 640, anchor: (up ? 'b' : 't') + side }];
+    },
+  });
+  function setPreviewMode(on){
+    demo = on;
+    $('chPrevDemo')?.classList.toggle('on', demo);
+    $('chPrevLive')?.classList.toggle('on', !demo);
+    chatStage.refresh();
   }
   $('chPrevDemo')?.addEventListener('click', ()=>setPreviewMode(true));
   $('chPrevLive')?.addEventListener('click', ()=>setPreviewMode(false));
-  setPreviewMode(true);
 
   pushNow(); // seed the overlay snapshot so a freshly opened browser source shows current styling immediately
 

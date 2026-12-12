@@ -3,6 +3,7 @@ import { $, esc, flash } from './utils.js';
 import { fontOptionsHtml } from './fonts.js';
 import { uiAlert, uiConfirm, uiPrompt, undoToast, toast } from './ui.js';
 import { FX_LIST } from './chat-defaults.js';
+import { createStage } from './stage.js';
 
 const { invoke } = window.__TAURI__.core;
 
@@ -440,15 +441,26 @@ function addWidget(type) {
 
 // ── Preview ────────────────────────────────────────────────────────────────────
 let lastPreviewId = null;
+let previewId = null;
+let previewNonce = 0;
+let diyStage = null;
 function reloadPreview(id) {
   if (id) lastPreviewId = id;
-  const frame = $('diyPreviewFrame');
+  previewId = id || null;
+  previewNonce = Date.now();   // a fresh address, so the page is fetched again
   const urlBox = $('diyOverlayUrl');
   const copyBtn = $('diyCopyUrl');
-  if (!id) { if (frame) frame.src = 'about:blank'; if (urlBox) urlBox.value = ''; if (copyBtn) copyBtn.disabled = true; return; }
-  if (urlBox) urlBox.value = widgetUrl(id);
-  if (copyBtn) copyBtn.disabled = false;
-  if (frame) frame.src = widgetUrl(id) + '&demo=1&_=' + Date.now();
+  if (urlBox) urlBox.value = id ? widgetUrl(id) : '';
+  if (copyBtn) copyBtn.disabled = !id;
+  if (!diyStage) {
+    diyStage = createStage($('diyStage'), {
+      title: 'Live preview (demo traffic)',
+      sizeKey: 'diy',
+      sources: () => previewId ? [{ url: widgetUrl(previewId) + '&demo=1&_=' + previewNonce, id: 'diyPreviewFrame', w: 420, h: 420, anchor: 'bl' }] : [],
+      empty: () => previewId ? '' : 'Pick or make a widget to see it here.',
+    });
+  }
+  diyStage.refresh();
 }
 let refreshTimer = null;
 // Tell live OBS overlays to reload themselves, throttled so rapid edits don't spam.

@@ -419,8 +419,51 @@ function renderMessage(ev){
     card.style.animation = `${animName(l.animIn, l.animInDir)} ${d}s cubic-bezier(.22,1,.36,1) forwards`;
   }
   list.appendChild(card);
+  fitCard(card);
+  card.querySelectorAll('img').forEach(img => { if(!img.complete) img.addEventListener('load', () => fitCard(card), { once:true }); });
   trimList();
   if(l.autoFade) scheduleRemoval(card, l.fadeAfter);
+}
+
+// A wrapping flex box keeps the width its contents would need on one line, so
+// once the message drops below the name the box is wider than anything in it.
+// This measures each row and narrows the box to the widest one. Offsets are
+// used rather than screen positions so tilt and entry animations do not count.
+function fitCard(card){
+  if(card.classList.contains('full') || card.classList.contains('has-gif')) return;
+  card.style.width = '';
+  const kids = Array.from(card.children).filter(k => k.offsetParent === card && getComputedStyle(k).position !== 'absolute');
+  if(kids.length < 2) return;
+  const rows = new Map();
+  let wrapped = false;
+  kids.forEach(k => {
+    if(k.classList.contains('chat-reply')){
+      // Full width by design; its own text decides how wide it needs to be.
+      rows.set('reply', k.scrollWidth);
+      return;
+    }
+    const top = Math.round(k.offsetTop);
+    const r = rows.get(top) || { left: Infinity, right: 0 };
+    r.left = Math.min(r.left, k.offsetLeft);
+    r.right = Math.max(r.right, k.offsetLeft + k.offsetWidth);
+    rows.set(top, r);
+  });
+  const tops = [...rows.keys()].filter(k => k !== 'reply');
+  wrapped = tops.length > 1;
+  if(!wrapped) return;
+  let need = 0;
+  rows.forEach(r => { need = Math.max(need, typeof r === 'number' ? r : r.right - r.left); });
+  const cs = getComputedStyle(card);
+  const extra = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
+  const w = Math.ceil(need + extra) + 1;
+  if(w < card.offsetWidth) card.style.width = w + 'px';
+}
+
+// Web fonts arrive after the first messages are drawn and change their width.
+if(document.fonts && document.fonts.addEventListener){
+  document.fonts.addEventListener('loadingdone', () => {
+    list.querySelectorAll('.chat-msg:not(.alert)').forEach(fitCard);
+  });
 }
 
 function renderAlert(kind, name){

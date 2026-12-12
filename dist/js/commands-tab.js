@@ -14,11 +14,13 @@
 // starting with "/" or ".", so italic /me output is not offered here. It would
 // need a write path on the IRC socket, which is read-only today.
 
-import { store, toolBlocked, liveSet, noteChatter, isIgnored } from './store.js';
+import { store, toolBlocked, toolEnabled, liveSet, noteChatter, isIgnored } from './store.js';
 import { $, esc, flash, initDrag, maskBlocked } from './utils.js';
 import { playSound as playAudioFile } from './audio.js';
 import { fontOptionsHtml } from './fonts.js';
 import { uiAlert, uiConfirm, uiPrompt, undoToast, toast } from './ui.js';
+import { openCreateReward, rewardLabel } from './rewards.js';
+import { foldHtml, wireFolds } from './kit.js';
 
 const { invoke } = window.__TAURI__.core;
 const dialog = window.__TAURI__.dialog;
@@ -30,6 +32,7 @@ const PERMS = [
   { v:'viewer',      l:'Everyone' },
   { v:'follower',    l:'Followers' },
   { v:'sub',         l:'Subscribers' },
+  { v:'vip',         l:'VIPs' },
   { v:'mod',         l:'Mods only' },
   { v:'broadcaster', l:'Broadcaster only' },
 ];
@@ -83,7 +86,10 @@ const POPUP_POSITIONS = [
   {v:'bottom-left',l:'Bottom left'},  {v:'bottom-center',l:'Bottom centre'}, {v:'bottom-right',l:'Bottom right'},
 ];
 const POPUP_ANIMS = [
-  {v:'pop',l:'Pop'}, {v:'fade',l:'Fade'}, {v:'slide',l:'Slide up'}, {v:'none',l:'None'},
+  {v:'pop',l:'Pop'}, {v:'fade',l:'Fade'}, {v:'slide',l:'Slide up'},
+  {v:'slidedown',l:'Slide down'}, {v:'slideleft',l:'Slide in from the right'}, {v:'slideright',l:'Slide in from the left'},
+  {v:'zoom',l:'Zoom'}, {v:'bounce',l:'Bounce'}, {v:'spin',l:'Spin'}, {v:'flip',l:'Flip'},
+  {v:'drop',l:'Drop in'}, {v:'none',l:'None'},
 ];
 // Font list now shared app-wide — see fonts.js.
 
@@ -133,6 +139,7 @@ const VAR_GROUPS = [
     { k:'{targetusername}',  d:'The raider’s name. The other target variables work on them too, so a raid can show their picture', ex:'D3stiny82' },
   ]},
   { g:'When an ad break sets it off', vars:[
+    { k:'{level}',          d:'Hype Train triggers only: the level the train just reached', ex:'3' },
     { k:'{adduration}',     d:'How many seconds the ad break runs for',           ex:'180' },
     { k:'{adnextin}',       d:'Seconds until the break starts. Only means anything on the “ads are coming up” trigger; it is 0 on the other two', ex:'60' },
   ]},
@@ -771,6 +778,8 @@ async function resolveVars(text, ctx){
     // puts one in an ordinary command by mistake.
     out = out.replace(/\{adduration\}/gi, String(ctx.adDuration || 0));
     out = out.replace(/\{adnextin\}/gi,   String(ctx.adNextIn   || 0));
+    // Hype Train triggers: the level just reached. Zero everywhere else.
+    out = out.replace(/\{level\}/gi,      String(ctx.level || 0));
     out = out.replace(/\{target\}/gi,    argList[0] || '');
     out = out.replace(/\{args\}/gi,      args);
     out = out.replace(/\{args:(\d+)\}/gi, (_m,n) => argList.slice(Math.max(0,parseInt(n)-1)).join(' '));
@@ -907,7 +916,7 @@ let scopeWarned = false;
 
 // force is used by the editor's Test button so a click always makes a noise.
 function playAudio(path, volume, force){
-  playAudioFile(path, { volume: volume == null ? 100 : volume, force: !!force });
+  return playAudioFile(path, { volume: volume == null ? 100 : volume, force: !!force });
 }
 
 // Sends are queued in Rust, so these calls return immediately and failures
@@ -948,8 +957,13 @@ async function runPopup(cmd, a, i, ctx){
 
   if(!text && !image) return;
 
+  // The overlay shows a <video> instead of an <img> for these. A file is judged
+  // by its saved path, since its overlay URL has no extension.
+  const src = mode === 'file' ? String(a.image || '') : image;
+  const media = /\.(webm|mp4)(\?|#|$)/i.test(src) ? 'video' : 'image';
+
   await invoke('commands_overlay_event', { event: {
-    type:'popup', text, image,
+    type:'popup', text, image, media,
     imageSize: a.imageSize || 340,
     duration: a.duration || 5,
     posMode: a.posMode || 'anchor',
@@ -976,7 +990,63 @@ async function runPopup(cmd, a, i, ctx){
 // another command — or another viewer running the same one.
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+// ── Waiting for other commands ───────────────────────────────────────────────
+// A command counts as playing until its last step has run, every sound it
+// started has ended, and every popup it showed has left the screen. A command
+// with "Wait for other commands to finish first" ticked waits until nothing is
+// playing. Waiting commands go one at a time, in the order they came in, and
+// each one counts as playing from the moment its turn starts, so two waiting
+// commands never start together.
+const playingRuns = new Set();
+let waitGate = Promise.resolve();
+const MAX_WAIT_MS = 10 * 60 * 1000;   // a stuck sound can't hold the queue forever
+
+async function nothingPlaying(){
+  const until = Date.now() + MAX_WAIT_MS;
+  while(playingRuns.size && Date.now() < until){
+    await Promise.race([Promise.allSettled([...playingRuns]), sleep(1000)]);
+  }
+}
+
+// Resolves once a run's sounds have stopped and its popups have gone.
+async function mediaDone(media){
+  const until = Date.now() + MAX_WAIT_MS;
+  const wait = media.until - Date.now();
+  if(wait > 0) await sleep(Math.min(wait, MAX_WAIT_MS));
+  for(const idP of media.sounds){
+    const id = await idP.catch(() => null);
+    if(id == null) continue;
+    while(Date.now() < until){
+      let on = false;
+      try{ on = await invoke('audio_is_playing', { id }); }catch(e){ on = false; }
+      if(!on) break;
+      await sleep(250);
+    }
+  }
+}
+
 async function runActions(cmd, ctx){
+  let release = null;
+  if(cmd.waitForOthers){
+    const before = waitGate;
+    waitGate = new Promise(r => { release = r; });
+    await before;
+    await nothingPlaying();
+  }
+  const media = { sounds: [], until: 0 };
+  let finished;
+  const run = new Promise(r => { finished = r; });
+  playingRuns.add(run);
+  run.then(() => playingRuns.delete(run));
+  if(release) release();
+  try{
+    await runSteps(cmd, ctx, media);
+  } finally {
+    mediaDone(media).catch(() => {}).then(() => finished());
+  }
+}
+
+async function runSteps(cmd, ctx, media){
   const acts = cmd.actions || [];
   for(let i = 0; i < acts.length; i++){
     const a = acts[i];
@@ -993,8 +1063,11 @@ async function runActions(cmd, ctx){
         runToolAction(a, ctx);
       } else if(a.type === 'popup'){
         await runPopup(cmd, a, i, ctx);
+        // On screen for its duration, plus a moment for it to animate away.
+        media.until = Math.max(media.until, Date.now() + (Number(a.duration) || 5) * 1000 + 800);
       } else if(a.type === 'audio'){
-        playAudio(a.path, a.volume);
+        const h = playAudio(a.path, a.volume);
+        if(h && h.id) media.sounds.push(h.id);
       } else if(a.type === 'announce'){
         const msg = await resolveVars(a.text, ctx);
         if(msg) await invoke('twitch_send_announcement', { message: msg, color: a.color || 'primary' });
@@ -1013,6 +1086,8 @@ async function permitted(tier, d){
   if(tier === 'broadcaster') return false;
   if(d.is_mod) return true;
   if(tier === 'mod') return false;
+  if(d.is_vip) return true;
+  if(tier === 'vip') return false;
   if(d.is_sub) return true;
   if(tier === 'sub') return false;
   if(tier === 'follower'){
@@ -1030,6 +1105,36 @@ function matchCommand(word){
       (c.aliases||[]).some(a => normCmd(a) === w)
     )
   );
+}
+
+// ── Running a command from SPARK's own buttons ───────────────────────────────
+// Home's Shoutout popup can run the streamer's own !so as well as (or instead
+// of) Twitch's /shoutout. It runs exactly as if the broadcaster had typed it in
+// chat: same matching, same conditions, same actions. Like chat, the
+// broadcaster skips permission checks and cooldowns. Nothing is posted into
+// the chat log or overlay as a fake message; only the command's actions run.
+
+export function commandExists(name){ return !!matchCommand(name); }
+
+export async function runCommandAsBroadcaster(text){
+  const msg = String(text || '').trim();
+  const parts = msg.split(/\s+/);
+  const cmd = matchCommand(parts[0]);
+  if(!cmd) throw new Error('There is no ' + parts[0] + ' command switched on in the Commands tab.');
+  const login = store.twitch.login || '';
+  // toolEnabled, not toolBlocked: toolBlocked would also post the "tool is off"
+  // reply in chat, which is for viewers, not for a button the streamer pressed.
+  if(!toolEnabled('commands')) throw new Error('The Commands tool is switched off in Settings.');
+  if(!(await conditionsMet(cmd))) throw new Error(cmd.name + ' did not run because its conditions are not met right now.');
+  cdGlobal[cmd.id] = Date.now();
+  const userCount = bumpUserCount(cmd, login);
+  persist();
+  await runActions(cmd, {
+    user: login, login, userId: store.twitch.userId || '',
+    args: parts.slice(1).join(' '),
+    isMod: true, isSub: false, isVip: false, isBroadcaster: true,
+    cmd, userCount,
+  });
 }
 
 // ── Managing commands from chat ──────────────────────────────────────────────
@@ -1113,7 +1218,64 @@ const EVENT_TRIGGERS = [
   { v:'adstart', l:'Ads start' },
   { v:'adend',   l:'Ads finish' },
   { v:'firstchat', l:'Someone chats for the first time this stream' },
+  { v:'hypestart', l:'A Hype Train starts' },
+  { v:'hypelevel', l:'The Hype Train levels up' },
 ];
+
+// ── Hype Train ─────────────────────────────────────────────────────────────────
+// Two triggers: the train starting, and each new level it reaches. Every
+// command can be limited to a range of levels (hypeFrom to hypeTo, 0 meaning
+// no top), which is how a bigger command takes over as the train climbs.
+//
+// Twitch reports the level on every progress update, so a level-up is a
+// progress whose level is higher than the last one seen for that train. A
+// single big contribution can skip levels; each level crossed fires once, so
+// a command set for "level 3 only" still runs when the train jumps from 2 to 4.
+// If SPARK first hears of a train mid-way (opened during one), the current
+// level is taken as already reached rather than fired late.
+
+const hype = { active: false, id: '', level: 0 };
+
+function hypeLevelFits(c, level){
+  const from = Math.max(1, parseInt(c.hypeFrom) || 1);
+  const to = parseInt(c.hypeTo) > 0 ? parseInt(c.hypeTo) : Infinity;
+  return level >= from && level <= to;
+}
+
+async function fireHypeCommands(kind, level){
+  const hits = commands.filter(c => c.enabled !== false && Array.isArray(c.events)
+    && c.events.includes(kind) && hypeLevelFits(c, level));
+  if(!hits.length) return;
+  if(toolBlocked('commands', '')) return;
+  for(const cmd of hits){
+    if(!(await conditionsMet(cmd))) continue;
+    await runActions(cmd, {
+      user: store.twitch.login || '', login: store.twitch.login || '',
+      args: '', level, amount: level, cmd, userCount: 0,
+    });
+  }
+}
+
+window.addEventListener('spark-hypetrain', e => {
+  const d = e.detail || {};
+  const phase = d._phase;
+  const id = String(d.id || '');
+  const level = Math.max(1, parseInt(d.level) || 1);
+  (async () => {
+    if(phase === 'begin'){
+      hype.active = true; hype.id = id; hype.level = level;
+      await fireHypeCommands('hypestart', level);
+    } else if(phase === 'progress'){
+      if(!hype.active || (id && hype.id && id !== hype.id)){ hype.active = true; hype.id = id; hype.level = level; return; }
+      const from = hype.level;
+      if(level <= from) return;
+      hype.level = level;
+      for(let l = from + 1; l <= level; l++) await fireHypeCommands('hypelevel', l);
+    } else if(phase === 'end'){
+      hype.active = false; hype.id = ''; hype.level = 0;
+    }
+  })().catch(err => console.error('hype train commands failed:', err));
+});
 
 // ── First chat this stream ───────────────────────────────────────────────────
 // Who has already spoken this stream, by user id. Saved with the commands data
@@ -1543,7 +1705,7 @@ function setMode(m){
 // data-i is what initDrag() keys off; data-id is what the click handlers use.
 function listRowHtml(item, sub, on, i){
   const active = item.id === selId;
-  return `<div class="goal-card cmd-row" data-id="${item.id}" data-i="${i}" style="cursor:pointer;padding:10px 12px;margin-bottom:6px;${active?'border-color:#ffc83d':''}">
+  return `<div class="goal-card cmd-row" data-id="${item.id}" data-i="${i}" style="cursor:pointer;padding:10px 12px;margin-bottom:6px;${active?'border-color:var(--gold)':''}">
     <div style="display:flex;align-items:center;gap:8px">
       <span class="drag-handle" style="cursor:grab;color:#7a7a8c">⋮⋮</span>
       <div style="flex:1;min-width:0">
@@ -1716,28 +1878,52 @@ function actionSummary(a){
   return clip(a.text) || 'empty';
 }
 
+// One icon per action type, shown on each step's card.
+const ACTION_ICONS = {
+  chat:     '<path d="M4 5h16v11H9l-5 4z"/>',
+  announce: '<path d="M4 10v4h3l6 4V6L7 10zM17 9a4 4 0 0 1 0 6"/>',
+  audio:    '<path d="M4 9v6h4l5 4V5L8 9zM16 8a5 5 0 0 1 0 8"/>',
+  tool:     '<path d="M12 2v6M8 4v4M16 4v4M6 8h12v4a6 6 0 0 1-12 0zM12 18v4"/>',
+  popup:    '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5L5 20"/>',
+  keypress: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
+  wait:     '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/>',
+};
+function actionIcon(type){
+  return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ACTION_ICONS[type] || ACTION_ICONS.chat}</svg>`;
+}
+
+// Variables most messages use, as one-click inserts under a message box. The
+// full list stays in the variables help below the actions.
+const QUICK_VARS = ['{user}', '{targetusername}', '{game}', '{title}', '{viewers}', '{uptime}'];
+function quickVarsHtml(i, field){
+  return `<div class="cmd-vars"><span class="hint" style="margin:0">Insert:</span>${QUICK_VARS.map(v =>
+    `<button type="button" class="cmd-var" data-act="insvar" data-i="${i}" data-field="${field}" data-v="${v}">${v}</button>`).join('')}</div>`;
+}
+
+// Which part of a "Show on overlay" step is open, per step.
+const popTabs = new Map();
+
+const GRIP_SVG = '<svg width="12" height="16" viewBox="0 0 12 16" fill="currentColor"><circle cx="3" cy="3" r="1.4"/><circle cx="9" cy="3" r="1.4"/><circle cx="3" cy="8" r="1.4"/><circle cx="9" cy="8" r="1.4"/><circle cx="3" cy="13" r="1.4"/><circle cx="9" cy="13" r="1.4"/></svg>';
+
 function actionHtml(a, i){
   const typeLabel = (ACTION_TYPES.find(t => t.v === a.type) || {}).l || a.type;
   // A name the streamer gave this step. Falls back to the type so an unnamed
   // action still reads sensibly.
   const shown = (a.label && a.label.trim()) ? a.label.trim() : typeLabel;
-  const isShut = collapsed.has(a.aid);
+  const open = !collapsed.has(a.aid);
 
-  // Folded: just the header. Reorder and delete stay reachable so a long chain
-  // can be rearranged without opening anything.
-  if(isShut){
-    return `<div class="goal-card" style="padding:8px 12px;margin-bottom:8px">
-      <div class="row" style="align-items:center;gap:8px">
-        <span class="hint" style="margin:0;min-width:18px">${i+1}.</span>
-        <button class="btn-sm btn-ghost" data-act="fold" data-i="${i}" title="Expand" style="padding:2px 8px">▸</button>
-        <strong style="font-size:.85rem;white-space:nowrap">${esc(shown)}</strong>
-        <span class="hint" style="margin:0;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(actionSummary(a))}</span>
-        <button class="btn-sm btn-ghost" data-act="up" data-i="${i}" title="Move up">↑</button>
-        <button class="btn-sm btn-ghost" data-act="down" data-i="${i}" title="Move down">↓</button>
-        <button class="btn-sm btn-ghost" data-act="del" data-i="${i}" title="Remove">✕</button>
-      </div>
+  // The header is the same open or closed: drag grip, type, name and a one-line
+  // summary. Clicking the name opens or closes the step.
+  const head = `<div class="cmd-act-head">
+      <span class="cmd-grip" title="Drag to move" aria-hidden="true">${GRIP_SVG}</span>
+      <span class="cmd-act-ico">${actionIcon(a.type)}</span>
+      <button type="button" class="cmd-act-title" data-act="fold" data-i="${i}" aria-expanded="${open}">
+        <b>${i+1}. ${esc(shown)}</b>
+        <span class="hint">${esc(actionSummary(a))}</span>
+      </button>
+      <button type="button" class="btn-sm btn-ghost" data-act="del" data-i="${i}" title="Remove this step" aria-label="Remove this step">✕</button>
     </div>`;
-  }
+  if(!open) return `<div class="goal-card cmd-act" data-ai="${i}">${head}</div>`;
 
   const typeOpts = ACTION_TYPES.map(t => `<option value="${t.v}" ${a.type===t.v?'selected':''}>${t.l}</option>`).join('');
   let body = '';
@@ -1799,9 +1985,10 @@ function actionHtml(a, i){
     let imageBody = '';
     if(mode === 'file'){
       imageBody = `<div class="row mt" style="align-items:center;gap:8px;flex-wrap:wrap">
-          <button class="btn-sm" data-act="popimg" data-i="${i}">Choose image…</button>
+          <button class="btn-sm" data-act="popimg" data-i="${i}">Choose image or video…</button>
           <span class="hint" style="margin:0">${esc(imgName)}</span>
-        </div>`;
+        </div>
+        <div class="hint">Pictures, GIFs, or a WebM video. A WebM with a see-through background stays see-through on stream. Videos play muted and loop for as long as the popup is up; use a Sound action for audio.</div>`;
     } else if(mode === 'url'){
       imageBody = `<input type="text" data-act="popimgurl" data-i="${i}" value="${esc(a.imageUrl||'')}" placeholder="https://example.com/picture.png" style="width:100%;margin-top:8px">
         <div class="hint">Variables work here too. <code>{targetavatar}</code> gives you the picture of whoever the viewer named.</div>`;
@@ -1809,28 +1996,31 @@ function actionHtml(a, i){
       imageBody = `<div class="hint mt">Uses the profile picture of whoever is <code>@mentioned</code> in the command — <code>!so @someone</code>. Falls back to the person who ran it if nobody was mentioned.</div>`;
     }
 
-    body = `<textarea data-act="poptext" data-i="${i}" rows="2" placeholder="Text to show (optional)" style="width:100%;margin-top:8px">${esc(a.text||'')}</textarea>
-      <div class="hint" data-preview="${i}" style="margin-top:4px"></div>
+    const tab = popTabs.get(a.aid) || 'content';
+    const tabBtn = (id, l) => `<button type="button" data-act="poptab" data-i="${i}" data-tab="${id}" class="${tab===id?'on':''}">${l}</button>`;
+    const spots = POPUP_POSITIONS.map(p => `<button type="button" class="cmd-spot${(a.position||'middle-center')===p.v?' on':''}" data-act="popspot" data-i="${i}" data-v="${p.v}" title="${p.l}" aria-label="${p.l}"><span></span></button>`).join('');
 
+    const content = `<textarea data-act="poptext" data-i="${i}" rows="2" placeholder="Text to show (optional)" style="width:100%">${esc(a.text||'')}</textarea>
+      ${quickVarsHtml(i, 'poptext')}
+      <div class="hint" data-preview="${i}" style="margin-top:4px"></div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:10px">
-        <div><label>Image</label><select data-act="popimgmode" data-i="${i}">
+        <div><label>Picture</label><select data-act="popimgmode" data-i="${i}">
           <option value="none"   ${mode==='none'?'selected':''}>None</option>
           <option value="file"   ${mode==='file'?'selected':''}>From a file</option>
-          <option value="url"    ${mode==='url'?'selected':''}>From a URL</option>
+          <option value="url"    ${mode==='url'?'selected':''}>From a web link</option>
           <option value="avatar" ${mode==='avatar'?'selected':''}>Profile picture of @mentioned user</option>
         </select></div>
-        ${mode!=='none' ? `<div><label>Max image size (px)</label><input type="number" data-act="popimgsize" data-i="${i}" value="${a.imageSize||340}" min="40" max="1200"></div>` : ''}
+        ${mode!=='none' ? `<div><label>Biggest picture size (px)</label><input type="number" data-act="popimgsize" data-i="${i}" value="${a.imageSize||340}" min="40" max="1200"></div>` : ''}
       </div>
-      ${imageBody}
+      ${imageBody}`;
 
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:12px">
-        <div><label>Placement</label><select data-act="popposmode" data-i="${i}">
-          <option value="anchor" ${a.posMode!=='exact'?'selected':''}>Preset corner</option>
-          <option value="exact"  ${a.posMode==='exact'?'selected':''}>Exact coordinates</option>
-        </select></div>
-        ${a.posMode==='exact' ? '' : `<div><label>Position</label><select data-act="popposition" data-i="${i}">${posOpts}</select></div>`}
+    const place = `<div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">
+        <label style="margin:0">Place it</label>
+        <select data-act="popposmode" data-i="${i}" style="max-width:220px">
+          <option value="anchor" ${a.posMode!=='exact'?'selected':''}>At a spot on screen</option>
+          <option value="exact"  ${a.posMode==='exact'?'selected':''}>At exact coordinates</option>
+        </select>
       </div>
-
       ${a.posMode==='exact' ? `
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-top:10px">
         <div><label>X</label><div class="row" style="gap:4px"><input type="number" data-act="popx" data-i="${i}" value="${a.x==null?50:a.x}" style="flex:1">${unitSel('popxunit', a.xUnit)}</div></div>
@@ -1838,16 +2028,21 @@ function actionHtml(a, i){
         <div><label>Width (0 = auto)</label><div class="row" style="gap:4px"><input type="number" data-act="popw" data-i="${i}" value="${a.w||0}" min="0" style="flex:1">${unitSel('popwunit', a.wUnit)}</div></div>
         <div><label>Height (0 = auto)</label><div class="row" style="gap:4px"><input type="number" data-act="poph" data-i="${i}" value="${a.h||0}" min="0" style="flex:1">${unitSel('pophunit', a.hUnit)}</div></div>
       </div>
-      <div class="hint">X and Y are the centre of the popup. A 1920x1080 scene at 50% / 50% puts it dead centre.</div>` : ''}
+      <div class="hint">X and Y are the centre of the popup. On a 1920 × 1080 stream, 50% and 50% is dead centre.</div>` : `
+      <div class="cmd-spots mt">${spots}</div>
+      <div class="hint">${esc((POPUP_POSITIONS.find(p => p.v === (a.position||'middle-center')) || {}).l || '')}</div>`}`;
 
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-top:12px">
-        <div><label>Animation</label><select data-act="popanim" data-i="${i}">${animOpts}</select></div>
+    const motion = `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px">
+        <div><label>Comes in with</label><select data-act="popanim" data-i="${i}">${animOpts}</select></div>
         <div><label>Text effect</label><select data-act="popeffect" data-i="${i}">${effOpts}</select></div>
         ${(a.textEffect && a.textEffect !== 'none') ? `<div><label>Effect speed (ms each)</label><input type="number" data-act="popeffectspeed" data-i="${i}" value="${a.effectSpeed||40}" min="5" max="500"></div>` : ''}
         <div><label>Seconds on screen</label><input type="number" data-act="popduration" data-i="${i}" value="${a.duration||5}" min="1" max="60"></div>
-        <div><label>Padding (px)</label><input type="number" data-act="poppad" data-i="${i}" value="${a.pad==null?18:a.pad}" min="0" max="80"></div>
+      </div>`;
+
+    const look = `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px">
         <div><label>Font</label><select data-act="popfont" data-i="${i}">${fontOpts}</select></div>
         <div><label>Text size (px)</label><input type="number" data-act="popsize" data-i="${i}" value="${a.size||34}" min="10" max="120"></div>
+        <div><label>Padding (px)</label><input type="number" data-act="poppad" data-i="${i}" value="${a.pad==null?18:a.pad}" min="0" max="80"></div>
         <div><label>Text colour</label><input type="color" data-act="popcolor" data-i="${i}" value="${a.color||'#ffffff'}" style="width:50px;height:32px;border:none;background:none;cursor:pointer"></div>
         ${a.bg ? `<div><label>Background</label><input type="color" data-act="popbg" data-i="${i}" value="${a.bg}" style="width:50px;height:32px;border:none;background:none;cursor:pointer"></div>` : ''}
         ${a.border ? `<div><label>Border</label><input type="color" data-act="popborder" data-i="${i}" value="${a.border}" style="width:50px;height:32px;border:none;background:none;cursor:pointer"></div>` : ''}
@@ -1857,9 +2052,16 @@ function actionHtml(a, i){
         <label class="checkrow" style="margin:0"><input type="checkbox" data-act="popnoborder" data-i="${i}" ${a.border?'':'checked'}> No border</label>
         <label class="checkrow" style="margin:0"><input type="checkbox" data-act="popglow" data-i="${i}" ${a.glow?'checked':''}> Glow</label>
         <label class="checkrow" style="margin:0"><input type="checkbox" data-act="popshadow" data-i="${i}" ${a.shadow!==false?'checked':''}> Text shadow</label>
-        <button class="btn-sm btn-ghost" data-act="poptest" data-i="${i}">Test on overlay</button>
+      </div>`;
+
+    body = `<div class="stg-seg cmd-subtabs" role="group" aria-label="Part of this step">
+        ${tabBtn('content','What shows')}${tabBtn('place','Where')}${tabBtn('motion','How it moves')}${tabBtn('look','Look')}
       </div>
-      <div class="hint">Add the overlay URL from the top of this tab as a Browser Source in OBS.</div>`;
+      <div class="cmd-subpanel">${tab==='place' ? place : tab==='motion' ? motion : tab==='look' ? look : content}</div>
+      <div class="row mt" style="gap:10px;align-items:center;flex-wrap:wrap">
+        <button class="btn-sm" data-act="poptest" data-i="${i}">Test on overlay</button>
+        <span class="hint" style="margin:0">Add the popup overlay URL from the top of this tab as a browser source in your streaming software.</span>
+      </div>`;
   }
   else if(a.type === 'audio'){
     const fname = a.path ? a.path.split(/[\\/]/).pop() : 'No file selected';
@@ -1880,23 +2082,54 @@ function actionHtml(a, i){
            <select data-act="color" data-i="${i}">${ANNOUNCE_COLORS.map(c=>`<option value="${c.v}" ${a.color===c.v?'selected':''}>${c.l}</option>`).join('')}</select></div>`
       : '';
     body = `<textarea data-act="text" data-i="${i}" rows="2" placeholder="What should it say?" style="width:100%;margin-top:8px">${esc(a.text||'')}</textarea>
+      ${quickVarsHtml(i, 'text')}
       <div class="hint" data-preview="${i}" style="margin-top:4px"></div>
       ${colorSel}`;
   }
-  return `<div class="goal-card" style="padding:12px;margin-bottom:10px">
-    <div class="row" style="align-items:center;gap:8px">
-      <span class="hint" style="margin:0;min-width:18px">${i+1}.</span>
-      <button class="btn-sm btn-ghost" data-act="fold" data-i="${i}" title="Collapse" style="padding:2px 8px">▾</button>
-      <select data-act="type" data-i="${i}" style="max-width:170px">${typeOpts}</select>
-      <input type="text" data-act="label" data-i="${i}" value="${esc(a.label||'')}"
-             placeholder="Name this step (optional)" style="flex:1;min-width:120px">
-      <div style="flex:1"></div>
-      <button class="btn-sm btn-ghost" data-act="up" data-i="${i}" title="Move up">↑</button>
-      <button class="btn-sm btn-ghost" data-act="down" data-i="${i}" title="Move down">↓</button>
-      <button class="btn-sm btn-ghost" data-act="del" data-i="${i}" title="Remove">✕</button>
+  return `<div class="goal-card cmd-act open" data-ai="${i}">
+    ${head}
+    <div class="cmd-act-body">
+      <div style="display:grid;grid-template-columns:minmax(150px,200px) 1fr;gap:10px">
+        <div><label>Step type</label><select data-act="type" data-i="${i}">${typeOpts}</select></div>
+        <div><label>Name <span class="hint" style="display:inline;margin:0">(optional)</span></label>
+          <input type="text" data-act="label" data-i="${i}" value="${esc(a.label||'')}" placeholder="${esc(typeLabel)}"></div>
+      </div>
+      ${body}
     </div>
-    ${body}
   </div>`;
+}
+
+// The extra setting a trigger needs sits right under its tick box, and only
+// shows while that box is ticked.
+function eventExtraHtml(ev, c){
+  const on = v => (c.events||[]).includes(v);
+  if(ev === 'adwarn'){
+    return `<div class="cmd-ev-extra" data-for="adwarn"${on('adwarn')?'':' hidden'}>
+      <div class="row" style="align-items:center;gap:8px;flex-wrap:wrap">
+        <label for="cmdEdAdWarn" style="margin:0">Run it</label>
+        <input type="number" id="cmdEdAdWarn" value="${Math.max(5, Math.min(600, parseInt(cfg.adWarnSeconds)||60))}" min="5" max="600" style="width:80px">
+        <label for="cmdEdAdWarn" style="margin:0">seconds before the ad starts</label>
+      </div>
+      <div class="hint">Every command with this trigger uses the same timing. <code>{adnextin}</code> is the seconds left and <code>{adduration}</code> is how long the ads run.</div>
+    </div>`;
+  }
+  if(ev === 'adend'){
+    return `<div class="cmd-ev-extra" data-for="adend"${on('adend')?'':' hidden'}>
+      <div class="hint">SPARK works this out from when the ads started plus their length, so if you cut ads short it runs a little late.</div>
+    </div>`;
+  }
+  if(ev === 'hypelevel'){
+    return `<div class="cmd-ev-extra" data-for="hype"${on('hypestart')||on('hypelevel')?'':' hidden'}>
+      <div class="row" style="align-items:center;gap:8px;flex-wrap:wrap">
+        <label for="cmdEdHypeFrom" style="margin:0">Only for levels</label>
+        <input type="number" id="cmdEdHypeFrom" value="${Math.max(1, parseInt(c.hypeFrom)||1)}" min="1" max="99" style="width:70px">
+        <label for="cmdEdHypeTo" style="margin:0">to</label>
+        <input type="number" id="cmdEdHypeTo" value="${parseInt(c.hypeTo)>0 ? parseInt(c.hypeTo) : ''}" min="1" max="99" placeholder="any" style="width:70px">
+      </div>
+      <div class="hint">Make one command for levels 1 to 2 and a bigger one from 3 up. <code>{level}</code> is the level just reached.</div>
+    </div>`;
+  }
+  return '';
 }
 
 function renderCommandEditor(c){
@@ -1912,86 +2145,64 @@ function renderCommandEditor(c){
 
   const permOpts = PERMS.map(p => `<option value="${p.v}" ${c.permission===p.v?'selected':''}>${p.l}</option>`).join('');
 
-  host.innerHTML = `
-    <div class="goal-card" style="padding:18px">
+  // ── Command info ──
+  const infoHtml = `
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
         <div>
-          <label>Command</label>
+          <label for="cmdEdName">Command</label>
           <input type="text" id="cmdEdName" value="${esc(c.name)}" placeholder="!discord">
           <div class="warn" id="cmdEdNameWarn" style="display:none;margin-top:6px"></div>
         </div>
         <div>
-          <label>Aliases (comma separated)</label>
+          <label for="cmdEdAliases">Other names for it (comma separated)</label>
           <input type="text" id="cmdEdAliases" value="${esc((c.aliases||[]).join(', '))}" placeholder="!dc, !server">
           <div class="warn" id="cmdEdAliasWarn" style="display:none;margin-top:6px"></div>
         </div>
       </div>
-
       <div style="margin-top:12px">
-        <label>What it does <span class="hint" style="display:inline;margin:0">(optional, shown in the Command Manual)</span></label>
+        <label for="cmdEdAbout">What it does <span class="hint" style="display:inline;margin:0">(optional, shown in the Command Manual)</span></label>
         <input type="text" id="cmdEdAbout" value="${esc(c.about||'')}" placeholder="Link to the Discord" maxlength="150">
       </div>
+      <label class="checkrow mt"><input type="checkbox" id="cmdEdWaitOthers"${c.waitForOthers ? ' checked' : ''}> Wait for other commands to finish first</label>
+      <div class="hint">If another command is still running, playing a sound or showing something on the overlay, this one waits its turn and then runs.</div>`;
 
-      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-top:12px">
-        <div><label>Who can use it</label><select id="cmdEdPerm">${permOpts}</select></div>
-        <div><label>Cooldown (seconds)</label><input type="number" id="cmdEdCd" value="${c.cooldown||0}" min="0"></div>
-        <div><label>Per-viewer cooldown (s)</label><input type="number" id="cmdEdUcd" value="${c.userCooldown||0}" min="0"></div>
+  // ── Who and when ──
+  const whoHtml = `
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px">
+        <div><label for="cmdEdPerm">Who can use it</label><select id="cmdEdPerm">${permOpts}</select></div>
+        <div><label for="cmdEdCd">Wait between uses (s)</label><input type="number" id="cmdEdCd" value="${c.cooldown||0}" min="0"></div>
+        <div><label for="cmdEdUcd">Wait per viewer (s)</label><input type="number" id="cmdEdUcd" value="${c.userCooldown||0}" min="0"></div>
       </div>
-      <div class="hint">Cooldown applies to the whole channel; per-viewer limits one person. Mods and you always bypass both. 0 = off.</div>
-
+      <div class="hint">The first wait is for everyone in chat; the second is per person. Mods and you always skip both. 0 = no wait.</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px">
-        <div><label>Active</label><select id="cmdEdWhen">
+        <div><label for="cmdEdWhen">Works</label><select id="cmdEdWhen">
           <option value="always"  ${(c.when||'always')==='always'?'selected':''}>Always</option>
           <option value="live"    ${c.when==='live'?'selected':''}>Only while live</option>
           <option value="offline" ${c.when==='offline'?'selected':''}>Only while offline</option>
         </select></div>
-        <div><label>Only in these categories</label>
+        <div><label for="cmdEdCats">Only in these categories</label>
           <input type="text" id="cmdEdCats" value="${esc(c.categories||'')}" placeholder="Any category">
         </div>
       </div>
-      <div class="hint">Categories are comma separated and match loosely, so "zelda" catches "The Legend of Zelda". When a command is out of season it stays completely silent rather than replying with an excuse.</div>
+      <div class="hint">Categories are comma separated and match loosely, so "zelda" catches "The Legend of Zelda". Out of season, the command stays silent.</div>`;
 
-      <div style="margin-top:12px">
-        <label>Also trigger from a channel point reward</label>
-        <select id="cmdEdReward"><option value="">None</option></select>
-        <div class="hint">Redeems ignore the cooldowns and permission above, since Twitch already gates them.</div>
+  // ── Triggers ──
+  const trigHtml = `
+      <label for="cmdEdReward">Channel point reward</label>
+      <div class="row"><select id="cmdEdReward" style="flex:1"><option value="">None</option></select><button type="button" class="btn-sm" id="cmdEdNewReward">+ New reward</button></div>
+      <div class="hint">Redeems skip the waits and "Who can use it", since Twitch already controls who can redeem.</div>
+      <label style="margin-top:12px">Also run on its own when…</label>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:2px 14px">
+        ${EVENT_TRIGGERS.map(t => `<label class="checkrow" style="margin:2px 0">
+          <input type="checkbox" class="cmd-ev" data-ev="${t.v}" ${(c.events||[]).includes(t.v)?'checked':''}> ${t.l}
+        </label>${eventExtraHtml(t.v, c)}`).join('')}
       </div>
+      <div class="hint">Nobody types anything for these, so the waits and "Who can use it" do not apply. <code>{user}</code> is the person who raided or followed, and <code>{targetavatar}</code> is their picture.</div>`;
 
-      <div style="margin-top:12px">
-        <label>Also run automatically when…</label>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:2px 14px">
-          ${EVENT_TRIGGERS.map(t => `<label class="checkrow" style="margin:2px 0">
-            <input type="checkbox" class="cmd-ev" data-ev="${t.v}" ${(c.events||[]).includes(t.v)?'checked':''}> ${t.l}
-          </label>`).join('')}
-        </div>
-        <div class="hint">Nobody types anything for these, so cooldowns and permission do not apply. <code>{user}</code> is the person who raided or followed, and <code>{targetavatar}</code> is their picture, so a raid can put their face on your overlay.</div>
-        <div class="hint">The three ad triggers fire on their own too. <code>{adduration}</code> is how long the break runs, and <code>{adnextin}</code> is the seconds left before it starts.</div>
-        <div class="row" style="align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap">
-          <label style="margin:0">Warn</label>
-          <input type="number" id="cmdEdAdWarn" value="${Math.max(5, Math.min(600, parseInt(cfg.adWarnSeconds)||60))}" min="5" max="600" style="width:90px">
-          <label style="margin:0">seconds before an ad break</label>
-        </div>
-        <div class="hint">Shared by every command, since there is only one ad schedule. Twitch gives no warning of its own, so SPARK watches the schedule — snoozing a break after the warning has gone out cannot un-send it. “Ads finish” is worked out from the start plus the length Twitch reports, so a manually shortened break ends a little late.</div>
-      </div>
-
-      <hr class="sep">
-
-      <div class="row" style="align-items:center;gap:8px;flex-wrap:wrap">
-        <h2 style="margin:0;flex:1">Actions</h2>
-        ${(c.actions||[]).length > 1 ? `<button class="btn-sm btn-ghost" id="cmdEdFoldAll">${(c.actions||[]).every(a=>collapsed.has(a.aid)) ? 'Expand all' : 'Collapse all'}</button>` : ''}
-        <select id="cmdEdAddType" style="max-width:170px">${ACTION_TYPES.map(t=>`<option value="${t.v}">${t.l}</option>`).join('')}</select>
-        <button class="btn-sm" id="cmdEdAddAction">Add action</button>
-      </div>
-      <div class="hint">They run top to bottom. A command can post a message and play a sound. Give each one a name to keep a long list straight.</div>
-      <div id="cmdActions" style="margin-top:10px">
-        ${(c.actions||[]).map((a,i)=>actionHtml(a,i)).join('') || '<div class="hint">No actions yet — this command will do nothing.</div>'}
-      </div>
-      ${varHelpHtml()}
-
-      <hr class="sep">
-      <h2 style="margin:0 0 6px">Test</h2>
+  // ── Test ──
+  const testHtml = `
       <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
-        <label style="margin:0">as</label>
+        <label for="cmdEdTestRole" style="margin:0">Run it as</label>
         <select id="cmdEdTestRole" style="max-width:150px">
           <option value="viewer">A viewer</option>
           <option value="follower">A follower</option>
@@ -2000,22 +2211,103 @@ function renderCommandEditor(c){
           <option value="mod">A mod</option>
           <option value="broadcaster" selected>You</option>
         </select>
-        <input type="text" id="cmdEdTestArgs" placeholder="typed after the command, e.g. @someone" style="flex:1;min-width:180px">
+        <input type="text" id="cmdEdTestArgs" placeholder="typed after the command, e.g. @someone" style="flex:1;min-width:180px" aria-label="Typed after the command">
         <button class="btn-sm" id="cmdEdTest">Run test</button>
       </div>
-      <div class="hint" id="cmdEdTestResult" style="margin-top:6px"></div>
+      <div class="hint" id="cmdEdTestResult" style="margin-top:6px"></div>`;
 
-      <hr class="sep">
-      <div class="row" style="gap:8px">
-        <button class="btn-sm btn-ghost" id="cmdEdDupe">Duplicate</button>
+  const perm = (PERMS.find(p => p.v === (c.permission||'viewer')) || PERMS[0]).l;
+  const whenL = c.when === 'live' ? 'only while live' : c.when === 'offline' ? 'only while offline' : 'always';
+  const evCount = (c.events||[]).length;
+  const infoHint = (c.about && c.about.trim()) ? c.about.trim().slice(0, 60) : (c.waitForOthers ? 'Waits its turn' : '');
+  const whoHint = `${perm} · ${c.cooldown ? c.cooldown + 's wait' : 'no wait'} · ${whenL}`;
+  const trigHint = [c.rewardId ? 'a channel point reward' : '', evCount ? `${evCount} event${evCount===1?'':'s'}` : ''].filter(Boolean).join(' and ') || 'Typed in chat';
+  // A brand-new command opens on its name, since that is the first thing to set.
+  const fresh = /^!newcommand\d*$/i.test(c.name || '');
+
+  host.innerHTML = `
+    <div class="goal-card" style="padding:18px">
+      <div class="row" style="align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap">
+        <span class="cmd-ed-title">${esc(c.name || 'New command')}</span>
         <div style="flex:1"></div>
+        <button class="btn-sm btn-ghost" id="cmdEdDupe">Duplicate</button>
         <button class="btn-sm btn-ghost" id="cmdEdDelete" style="color:#ff5d73">Delete</button>
       </div>
+      ${foldHtml('cmd-info', 'Command info', esc(infoHint), infoHtml, fresh)}
+      ${foldHtml('cmd-who', 'Who and when', esc(whoHint), whoHtml)}
+      ${foldHtml('cmd-trig', 'Triggers', esc(trigHint), trigHtml)}
+
+      <div class="row" style="align-items:center;gap:8px;flex-wrap:wrap;margin-top:18px">
+        <h2 style="margin:0;flex:1">Actions</h2>
+        ${(c.actions||[]).length > 1 ? `<button class="btn-sm btn-ghost" id="cmdEdFoldAll">${(c.actions||[]).every(a=>collapsed.has(a.aid)) ? 'Open all' : 'Close all'}</button>` : ''}
+        <select id="cmdEdAddType" style="max-width:170px" aria-label="Type of step to add">${ACTION_TYPES.map(t=>`<option value="${t.v}">${t.l}</option>`).join('')}</select>
+        <button class="btn-sm" id="cmdEdAddAction">Add a step</button>
+      </div>
+      <div class="hint">Steps run top to bottom. Drag the grip to reorder, and click a step to open it.</div>
+      <div id="cmdActions" style="margin-top:10px">
+        ${(c.actions||[]).map((a,i)=>actionHtml(a,i)).join('') || '<div class="hint">No steps yet, so this command does nothing.</div>'}
+      </div>
+      ${varHelpHtml()}
+      <div style="height:10px"></div>
+      ${foldHtml('cmd-test', 'Test this command', 'Run it as a viewer, a mod or you', testHtml)}
     </div>`;
 
+  wireFolds(host);
   wireCommandEditor(c);
+  wireActionDrag(c);
   fillRewards(c);
   updatePreviews(c);
+}
+
+// Actions are dragged by their grip. A line shows where the action will land,
+// and the list scrolls when the pointer nears the top or bottom of it.
+function wireActionDrag(c){
+  const box = $('cmdActions'); if(!box) return;
+  box.querySelectorAll('.cmd-grip').forEach(grip => grip.addEventListener('mousedown', e => {
+    if(e.button !== 0) return;
+    e.preventDefault();
+    const card = grip.closest('.cmd-act');
+    const from = +card.dataset.ai;
+    const cards = Array.from(box.querySelectorAll(':scope > .cmd-act'));
+    const rect = card.getBoundingClientRect();
+    const offY = e.clientY - rect.top;
+    const ghost = card.cloneNode(true);
+    ghost.classList.add('cmd-ghost');
+    ghost.style.cssText += `;position:fixed;left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;pointer-events:none;z-index:9999`;
+    document.body.appendChild(ghost);
+    card.classList.add('cmd-dragging');
+    const line = document.createElement('div');
+    line.className = 'cmd-drop';
+    let to = from;
+    let scroller = box.parentElement;
+    while(scroller && scroller !== document.body && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+
+    const onMove = ev => {
+      ghost.style.top = (ev.clientY - offY) + 'px';
+      if(scroller && scroller !== document.body){
+        const sr = scroller.getBoundingClientRect();
+        if(ev.clientY < sr.top + 50) scroller.scrollTop -= 14;
+        else if(ev.clientY > sr.bottom - 50) scroller.scrollTop += 14;
+      }
+      let idx = 0;
+      cards.forEach((cd, k) => { const r = cd.getBoundingClientRect(); if(ev.clientY > r.top + r.height / 2) idx = k + 1; });
+      to = idx;
+      box.insertBefore(line, cards[idx] || null);
+    };
+    const onUp = () => {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+      ghost.remove(); line.remove();
+      card.classList.remove('cmd-dragging');
+      const dest = to > from ? to - 1 : to;
+      if(dest !== from){
+        c.actions.splice(dest, 0, c.actions.splice(from, 1)[0]);
+        persist(); renderCommandEditor(c);
+      }
+    };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  }));
 }
 
 function wireCommandEditor(c){
@@ -2075,7 +2367,7 @@ function wireCommandEditor(c){
   $('cmdEdPerm').addEventListener('change', e => {
     c.permission = e.target.value; persist(); renderList();
     const presses = (c.actions || []).some(a => a.type === 'keypress');
-    if(presses && (c.permission === 'viewer' || c.permission === 'follower' || c.permission === 'sub')){
+    if(presses && (c.permission === 'viewer' || c.permission === 'follower' || c.permission === 'sub' || c.permission === 'vip')){
       toast('Heads up: this command presses keys on your PC, and now viewers can trigger it. The key goes to whatever window is focused at that moment.', 'warn', 9000);
     }
   });
@@ -2083,21 +2375,44 @@ function wireCommandEditor(c){
   $('cmdEdCd').addEventListener('change',  e => { c.cooldown = Math.max(0, parseInt(e.target.value)||0); persist(); });
   $('cmdEdUcd').addEventListener('change', e => { c.userCooldown = Math.max(0, parseInt(e.target.value)||0); persist(); });
   $('cmdEdReward').addEventListener('change', e => { c.rewardId = e.target.value; persist(); });
+  $('cmdEdNewReward').addEventListener('click', async () => {
+    if(!store.twitch.connected){ toast('Connect Twitch first.', 'warn'); return; }
+    const rw = await openCreateReward();
+    if(!rw) return;
+    c.rewardId = rw.id; persist();
+    const sel = $('cmdEdReward');
+    if(sel){ sel.innerHTML = '<option value="">None</option>'; await fillRewards(c); }
+    toast('Created "' + rw.title + '" and set it on this command.', 'ok');
+  });
   document.querySelectorAll('.cmd-ev').forEach(cb => {
     cb.addEventListener('change', () => {
       const set = new Set(c.events || []);
       cb.checked ? set.add(cb.dataset.ev) : set.delete(cb.dataset.ev);
       c.events = [...set];
+      document.querySelectorAll('.cmd-ev-extra').forEach(x => {
+        const f = x.dataset.for;
+        x.hidden = f === 'hype' ? !(set.has('hypestart') || set.has('hypelevel')) : !set.has(f);
+      });
       persist(); renderList();
     });
   });
   $('cmdEdWhen').addEventListener('change', e => { c.when = e.target.value; persist(); renderList(); });
+  $('cmdEdWaitOthers').addEventListener('change', e => { c.waitForOthers = e.target.checked; persist(); });
   $('cmdEdCats').addEventListener('change', e => { c.categories = e.target.value.trim(); persist(); });
   const adWarnEl = $('cmdEdAdWarn');
   if(adWarnEl) adWarnEl.addEventListener('change', e => {
     cfg.adWarnSeconds = Math.max(5, Math.min(600, parseInt(e.target.value)||60));
     e.target.value = cfg.adWarnSeconds;
     persist();
+  });
+  $('cmdEdHypeFrom').addEventListener('change', e => {
+    c.hypeFrom = Math.max(1, Math.min(99, parseInt(e.target.value) || 1));
+    e.target.value = c.hypeFrom; persist();
+  });
+  $('cmdEdHypeTo').addEventListener('change', e => {
+    const v = parseInt(e.target.value);
+    c.hypeTo = v > 0 ? Math.min(99, v) : 0;
+    e.target.value = c.hypeTo || ''; persist();
   });
 
   const foldAll = $('cmdEdFoldAll');
@@ -2113,7 +2428,9 @@ function wireCommandEditor(c){
     c.actions = c.actions || [];
     const a = newAction($('cmdEdAddType').value);
     c.actions.push(a);
-    collapsed.delete(a.aid);   // a brand new action opens — you just added it to edit it
+    // The new step opens, since you just added it to edit it; the rest close.
+    (c.actions||[]).forEach(x => collapsed.add(x.aid));
+    collapsed.delete(a.aid);
     // A keypress lands in whatever window has focus, so a command that presses
     // keys starts out mods-only. It can be changed back in "Who can use it".
     if(a.type === 'keypress' && (c.permission || 'viewer') !== 'mod' && c.permission !== 'broadcaster'){
@@ -2131,10 +2448,27 @@ function wireCommandEditor(c){
     if(!a) return;
 
     if(act === 'fold'){
-      if(collapsed.has(a.aid)) collapsed.delete(a.aid); else collapsed.add(a.aid);
+      // One step open at a time, so the list stays short.
+      if(collapsed.has(a.aid)){
+        (c.actions||[]).forEach(x => collapsed.add(x.aid));
+        collapsed.delete(a.aid);
+      } else collapsed.add(a.aid);
       renderCommandEditor(c);
     }
     else if(act === 'del'){ collapsed.delete(a.aid); c.actions.splice(i,1); persist(); renderCommandEditor(c); renderList(); }
+    else if(act === 'poptab'){ popTabs.set(a.aid, btn.dataset.tab); renderCommandEditor(c); }
+    else if(act === 'popspot'){ a.position = btn.dataset.v; persist(); renderCommandEditor(c); }
+    else if(act === 'insvar'){
+      // Puts the variable where the cursor was in that step's text box.
+      const field = btn.dataset.field === 'poptext' ? 'poptext' : 'text';
+      const box = $('cmdActions').querySelector(`[data-act="${field}"][data-i="${i}"]`);
+      if(!box) return;
+      const at = box.selectionStart ?? box.value.length, end = box.selectionEnd ?? at;
+      box.value = box.value.slice(0, at) + btn.dataset.v + box.value.slice(end);
+      box.focus();
+      box.selectionStart = box.selectionEnd = at + btn.dataset.v.length;
+      box.dispatchEvent(new Event('input', { bubbles:true }));
+    }
     else if(act === 'keytest'){
       // Fires the real thing. Worth knowing it lands on whatever window has
       // focus — which, when you click Test, is SPARK.
@@ -2151,7 +2485,7 @@ function wireCommandEditor(c){
     else if(act === 'test'){ playAudio(a.path, a.volume, true); }
     else if(act === 'clearfile'){ a.path = ''; persist(); renderCommandEditor(c); }
     else if(act === 'popimg'){
-      const f = await dialog.open({ multiple:false, filters:[{name:'Images',extensions:['png','jpg','jpeg','gif','webp','svg']}] });
+      const f = await dialog.open({ multiple:false, filters:[{name:'Images and videos',extensions:['png','jpg','jpeg','gif','webp','svg','webm','mp4']}] });
       if(f){
         a.image = f;
         // The overlay fetches by command id + action index, so swapping the
@@ -2371,7 +2705,7 @@ async function fillRewards(c){
     ((r && r.rewards) || []).forEach(rw => {
       const o = document.createElement('option');
       o.value = rw.id;
-      o.textContent = rw.title;
+      o.textContent = rewardLabel(rw);
       if(c.rewardId === rw.id) o.selected = true;
       sel.appendChild(o);
     });

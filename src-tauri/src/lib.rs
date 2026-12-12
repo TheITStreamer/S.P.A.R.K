@@ -142,6 +142,15 @@ pub struct Shared {
     pub tool_visibility: Mutex<std::collections::HashMap<String, bool>>,
     // Master overlay editor accent (border/handles) — settable from Settings
     pub master_border: Mutex<String>,
+    // Master overlay box positions, { tool: {x,y,w,h} } on a 1920 × 1080
+    // screen, set from the Master Overlay tab. Null until SPARK has a layout;
+    // the master page then keeps its own and offers it once through /master/seed.
+    pub master_layouts: Mutex<Value>,
+    // Every Master Overlay set up in the Master Overlay tab:
+    // { id: { tools: { tool: true }, layouts: { tool: {x,y,w,h} } } }.
+    // A master page picks its own by the ?id= in its URL. Null until the tab
+    // has sent them.
+    pub master_sets: Mutex<Value>,
     // HTTP server port
     pub server_port: AtomicU64,
     // Set once at boot if the overlay server landed on a different port than
@@ -621,6 +630,29 @@ fn set_master_border(shared: State<Shared>, color: String) {
     }));
 }
 
+// Master overlay layout from the Master Overlay tab. Stored for the snapshot
+// and pushed live so an open master page moves its boxes straight away.
+#[tauri::command]
+fn set_master_layouts(shared: State<Shared>, layouts: Value) {
+    *shared.master_layouts.lock().unwrap() = layouts.clone();
+    shared.push_overlay_event("master", json!({ "type": "layouts", "layouts": layouts }));
+}
+
+// All Master Overlays from the Master Overlay tab, stored for the snapshot
+// and pushed live so every open master page updates straight away.
+#[tauri::command]
+fn set_master_sets(shared: State<Shared>, sets: Value) {
+    *shared.master_sets.lock().unwrap() = sets.clone();
+    shared.push_overlay_event("master", json!({ "type": "sets", "sets": sets }));
+}
+
+// The layout SPARK holds right now, which may have come from the master page
+// itself through /master/seed before the tab had one.
+#[tauri::command]
+fn get_master_layouts(shared: State<Shared>) -> Value {
+    shared.master_layouts.lock().unwrap().clone()
+}
+
 // ── Wheel commands ────────────────────────────────────────────────────────────
 
 #[tauri::command]
@@ -939,6 +971,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
             let dir = app.path().app_data_dir()
                 .unwrap_or_else(|_| std::path::PathBuf::from("."));
@@ -1094,6 +1127,8 @@ pub fn run() {
                 overlay_credits:  Mutex::new("{}".into()),
                 tool_visibility:  Mutex::new(std::collections::HashMap::new()),
                 master_border:    Mutex::new("#ffc83d".into()),
+                master_layouts:   Mutex::new(Value::Null),
+                master_sets:      Mutex::new(Value::Null),
                 server_port: AtomicU64::new(0),
                 overlay_port_prev: Mutex::new(None),
                 twitch_running: AtomicBool::new(false),
@@ -1119,9 +1154,12 @@ pub fn run() {
             get_app_version,
             check_for_update,
             send_keypress,
-            audio::audio_play, audio::audio_stop, audio::audio_stop_all, audio::audio_beep,
+            audio::audio_play, audio::audio_stop, audio::audio_stop_all, audio::audio_beep, audio::audio_is_playing,
             set_tool_visibility,
             set_master_border,
+            set_master_layouts,
+            get_master_layouts,
+            set_master_sets,
             save_wheel, wheel_overlay_update, wheel_overlay_spin,
             save_giveaway, giveaway_overlay_update, giveaway_overlay_draw,
             save_timers, timers_overlay_update,
@@ -1153,6 +1191,7 @@ pub fn run() {
             twitch::twitch_update_reward,
             twitch::twitch_delete_reward,
             twitch::twitch_update_redemption,
+            twitch::twitch_create_spark_reward,
             twitch::twitch_connect_eventsub,
             twitch::twitch_connect_chat,
             twitch::twitch_disconnect,
@@ -1182,6 +1221,7 @@ pub fn run() {
             twitch::twitch_update_channel_info,
             twitch::twitch_get_channel_info,
             twitch::twitch_search_categories,
+            twitch::twitch_top_categories,
             twitch::twitch_create_stream_marker,
             twitch::twitch_ban_user,
             twitch::twitch_unban_user,

@@ -58,6 +58,8 @@ export function playSound(path, opts = {}){
   });
 
   return {
+    // Resolves to the sound's id, or null if it never started.
+    id: idP,
     stop(){
       stopped = true;
       idP.then(id => { if(id != null) invoke('audio_stop', { id }).catch(() => {}); });

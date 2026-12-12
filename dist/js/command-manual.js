@@ -14,6 +14,7 @@ const SECTIONS = [
   { perm:'viewer',      title:'💬 Everyone' },
   { perm:'follower',    title:'💙 Followers' },
   { perm:'sub',         title:'💜 Subscribers' },
+  { perm:'vip',         title:'🌟 VIPs' },
   { perm:'mod',         title:'🛡️ Mods' },
   { perm:'broadcaster', title:'🎥 Broadcaster' },
 ];
@@ -41,6 +42,7 @@ function lowestRole(roles){
   if(r.viewer) return 'viewer';
   if(r.follower) return 'follower';
   if(r.sub) return 'sub';
+  if(r.vip) return 'vip';
   if(r.mod) return 'mod';
   return 'broadcaster';
 }
@@ -91,6 +93,9 @@ function builtIns(data, enabledOnly){
     add('!ctm', 'Remove every timer.', 'mod');
   }
 
+  // Stream markers (always on; a custom !mark command replaces it)
+  add('!mark', 'Drop a stream marker, with an optional note: !mark clutch play', 'mod');
+
   // Counters
   if(use('counters')){
     const list = (data.counters || {}).counters || [];
@@ -120,6 +125,7 @@ function builtIns(data, enabledOnly){
     if(g.allowViewer !== false) perm = 'viewer';
     else if(g.allowFollower !== false) perm = 'follower';
     else if(g.allowSubscriber !== false) perm = 'sub';
+    else if(g.allowVip !== false) perm = 'vip';
     add(word, 'Enter the giveaway while it is open.', perm);
     add(word + ' open', 'Open the giveaway.', 'mod');
     add(word + ' close', 'Close the giveaway.', 'mod');

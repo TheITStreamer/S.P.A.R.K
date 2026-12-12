@@ -23,6 +23,7 @@ const { invoke } = window.__TAURI__.core;
 const ADD_ROLES = [
   { v:'broadcaster', l:'Broadcaster' },
   { v:'mod',         l:'Mods' },
+  { v:'vip',         l:'VIPs' },
   { v:'sub',         l:'Subscribers' },
   { v:'follower',    l:'Followers' },
   { v:'viewer',      l:'Viewers' },
@@ -41,7 +42,7 @@ function defaultCfg(){
   return {
     format:     DEFAULT_FORMAT,
     cooldown:   5,
-    addRoles:   { broadcaster:true, mod:true, sub:false, follower:false, viewer:false },
+    addRoles:   { broadcaster:true, mod:true, vip:false, sub:false, follower:false, viewer:false },
   };
 }
 
@@ -128,6 +129,7 @@ async function canAdd(d){
   const r = cfg.addRoles || {};
   if(d.is_broadcaster) return true;   // the channel owner can always add
   if(d.is_mod && r.mod) return true;
+  if(d.is_vip && r.vip) return true;
   if(d.is_sub && r.sub) return true;
   if(r.viewer) return true;
   if(r.follower){

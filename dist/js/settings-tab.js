@@ -1,9 +1,9 @@
-import { store, ignoreList, saveIgnoreList, TOOL_DEFS, toolToggles, toolDefaultMsg, saveToolToggles, MASTER_TOOL_DEFS, masterTools } from './store.js';
+import { store, ignoreList, saveIgnoreList, TOOL_DEFS, toolToggles, toolDefaultMsg, saveToolToggles } from './store.js';
 import { refreshDisabledBanner, resetTabOrder } from './tab-chrome.js';
 import { $, esc } from './utils.js';
 import { setHeaderStatus, checkForUpdate } from './app.js';
 import * as prof from './profiles.js';
-import { THEMES, applyTheme, currentTheme } from './theme.js';
+import { THEMES, CUSTOM, applyTheme, currentTheme, currentAccentHex, cleanHex } from './theme.js';
 import * as fonts from './fonts.js';
 import { uiAlert, uiConfirm, uiPrompt, undoToast, toast } from './ui.js';
 import { buildManual } from './command-manual.js';
@@ -143,39 +143,18 @@ export async function initSettings(){
     <div class="hint mt">Applies to every tool. Extra sounds beyond this are skipped rather than queued, so a spammed sound command can't pile up a backlog. Test buttons always play.</div>
   </div>
   <div class="card">
-    <h2>Master Overlay</h2>
-    <div class="hint" style="margin-bottom:8px">
-      One browser source that shows several tools at once. Tick the tools you want on it.
-      Every tool tab still has its own unique URL, so you can mix and match.<br><br>
-      To arrange the layout, open the URL in a normal browser or use <b>Interact</b> in OBS.
-      Hover a panel, drag the title bar to move it, drag the corner triangle to resize.
-      Panels snap to a 10px grid. Hold <b>Shift</b> to place them freely.
-    </div>
-    <div class="row" style="gap:6px;align-items:center;margin-bottom:10px">
-      <span>URL:</span><input type="text" id="settMasterUrl" readonly style="flex:1;font-size:.8rem">
-      <button class="btn-sm" id="settMasterCopy">Copy</button>
-    </div>
-    <div id="settMasterTools" style="display:grid;grid-template-columns:1fr 1fr;gap:2px 14px"></div>
-    <div class="hint" style="margin-top:8px">The master overlay supports these 8 tools for now. Chat, Counters, Credits, Song Queue and D.I.Y widgets have their own URLs only.</div>
-    <div class="row mt" style="align-items:center;gap:8px">
-      <label style="margin:0">Editor border colour</label>
-      <input type="color" id="settMasterBorder" value="#ffc83d" style="width:46px;height:26px;padding:0;border:none;background:none">
-      <button class="btn-sm" id="settMasterBorderReset" title="Back to gold">Reset</button>
-      <span class="hint" style="margin:0">for the move and resize handles. Pick whatever is easiest to see against your scene.</span>
-    </div>
-  </div>
-  <div class="card">
     <h2>Sidebar</h2>
     <div class="hint" style="margin-bottom:10px">Drag any tab up or down the sidebar to reorder it — put the tools you use most at the top. Press <strong>Ctrl+K</strong> anywhere to jump straight to a tab by typing.</div>
     <button class="btn-sm btn-ghost" id="settResetTabs">Reset tab order</button>
     <div class="hint" style="margin-top:6px">Resetting reloads the window.</div>
   </div>
   <div class="card">
-    <h2>Theme</h2>
-    <div class="hint" style="margin-bottom:10px">Changes the look of SPARK itself. Your overlays are not touched, so what goes out on stream stays exactly as you designed it.</div>
-    <div id="settThemeList" style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px"></div>
-    <div class="hint" style="margin-top:8px">The theme is saved with the profile you are on, so each setup can have its own look.</div>
+    <h2>Accent colour</h2>
+    <div class="hint" style="margin-bottom:10px">Changes the accent colour of SPARK itself. Your overlays are not touched, so what goes out on stream stays exactly as you designed it.</div>
+    <div id="settThemeList" style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;position:relative"></div>
+    <div class="hint" style="margin-top:8px">Pick <strong>Your own</strong> to choose any colour. The colour is saved with the profile you are on, so each setup can have its own look.</div>
   </div>
+  <div class="card" id="settMarkerCard"></div>
   <div class="card">
     <h2>Profiles</h2>
     <div class="hint" style="margin-bottom:12px">A profile is a complete SPARK setup: your lists, timers, goals, overlays and which tools are switched on. Keep one for quiet streams, one for co-working, one for everything, and swap between them. The profile you are on saves as you work, so there is no separate save step.</div>
@@ -274,19 +253,10 @@ export async function initSettings(){
   }
   renderThemes();
   renderToolToggles();
-  renderMasterCard();
   renderFonts();
   // Existing installs have no profiles; give them one pointing at the data
   // already on disk so this feature can never look like it wiped a setup.
   prof.ensureBootstrapped().then(renderProfiles).catch(()=>renderProfiles());
-
-  // Re-assert master state on boot — the server's visibility map and border
-  // colour are runtime-only, so push the saved settings every launch.
-  {
-    const mt = masterTools();
-    MASTER_TOOL_DEFS.forEach(t=>invoke('set_tool_visibility',{ tool:t.id, visible: mt[t.id]===true }).catch(()=>{}));
-    invoke('set_master_border',{ color: store.settings.masterBorderColor || '#ffc83d' }).catch(()=>{});
-  }
 
   invoke('get_app_version').then(v=>{
     const el2=$('settVersion'); if(el2) el2.textContent=`SPARK v${v}`;
@@ -468,33 +438,48 @@ function wireSettingsEvents(){
   });
 }
 
-// ── Theme card ────────────────────────────────────────────────────────────────
-// Each swatch previews its own colours rather than the active theme's, so the
-// literal hex values here are correct and must not become variables.
+// ── Accent colour card ───────────────────────────────────────────────────────
+// Each swatch shows its own colour rather than the active one, so the literal
+// hex values come from THEMES and must not become variables.
 function renderThemes(){
   const el=$('settThemeList'); if(!el) return;
   const cur=currentTheme();
-  el.innerHTML=THEMES.map(t=>{
-    const on=t.id===cur;
-    return `<button data-theme-id="${t.id}" title="${esc(t.name)}"
-      style="padding:0;border-radius:10px;overflow:hidden;background:none;
-             border:2px solid ${on?'var(--gold)':'var(--line)'};cursor:pointer">
-      <span style="display:block;background:${t.swatch[0]};padding:9px 8px 8px">
-        <span style="display:flex;gap:4px;margin-bottom:7px">
-          <span style="flex:1;height:16px;border-radius:4px;background:${t.swatch[1]}"></span>
-          <span style="width:16px;height:16px;border-radius:4px;background:${t.swatch[2]}"></span>
-        </span>
-        <span style="display:block;font-size:.7rem;font-weight:700;letter-spacing:.03em;
-                     color:${t.id==='light'?'#1a1c22':'#f5f1ff'}">${esc(t.name)}</span>
-      </span>
+  const own=cleanHex(store.settings.accentCustom) || currentAccentHex() || '#ff7a59';
+  const tile=(id,name,color,on,extra)=>`<button type="button" data-theme-id="${id}" title="${esc(name)}"
+      style="display:flex;flex-direction:column;align-items:center;gap:7px;padding:12px 6px;
+             border-radius:14px;cursor:pointer;color:var(--ink);font-size:.74rem;font-weight:700;
+             background:${on?'var(--acs)':'var(--shade)'};
+             border:1px solid ${on?'var(--gold)':'var(--line)'}">
+      <span style="width:24px;height:24px;border-radius:50%;background:${color};
+                   box-shadow:0 0 12px ${color}66"></span>${esc(name)}${extra||''}
     </button>`;
-  }).join('');
+  el.innerHTML=THEMES.map(t=>tile(t.id,t.name,t.color,t.id===cur)).join('')
+    + tile(CUSTOM,'Your own',own,cur===CUSTOM)
+    + `<input type="color" id="settAccentPick" value="${own}" aria-label="Pick your own accent colour" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none">`;
+  const save=()=>{ invoke('save_app_settings',{ data: store.settings }); };
   el.querySelectorAll('button[data-theme-id]').forEach(b=>b.addEventListener('click',()=>{
+    if(b.dataset.themeId===CUSTOM){
+      // Opens the colour picker; the colour shows live while it is open.
+      const pick=$('settAccentPick');
+      if(pick){ pick.value=own; try{ pick.showPicker ? pick.showPicker() : pick.click(); }catch(e){ pick.click(); } }
+      return;
+    }
     const id=applyTheme(b.dataset.themeId);
     store.settings.theme=id;
-    invoke('save_app_settings',{ data: store.settings });
+    save();
     renderThemes();   // move the selected outline
   }));
+  const pick=$('settAccentPick');
+  if(pick){
+    pick.addEventListener('input',()=>{ applyTheme(CUSTOM, pick.value); });
+    pick.addEventListener('change',()=>{
+      const hex=cleanHex(pick.value); if(!hex) return;
+      store.settings.theme=applyTheme(CUSTOM, hex);
+      store.settings.accentCustom=hex;
+      save();
+      renderThemes();
+    });
+  }
 }
 
 // ── Profiles card ─────────────────────────────────────────────────────────────
@@ -512,10 +497,10 @@ function renderProfiles(){
   if(!list.length){ el.innerHTML='<div class="hint">No profiles yet.</div>'; return; }
   el.innerHTML=list.map(p=>{
     const active=p.id===activeId;
-    return `<div class="timer-card" style="${active?'border-left:3px solid #ffc83d':''}">
+    return `<div class="timer-card" style="${active?'border-left:3px solid var(--gold)':''}">
       <div class="timer-name-row">
         <span style="flex:1;font-weight:600">${esc(p.name)}</span>
-        ${active?'<span class="tag" style="background:#ffc83d;color:#1a1400;font-weight:700">active</span>':`<button class="btn-sm btn-green" data-pfload="${p.id}">Switch to</button>`}
+        ${active?'<span class="tag" style="background:var(--gold);color:var(--on-gold);border-color:var(--gold);font-weight:700">active</span>':`<button class="btn-sm btn-green" data-pfload="${p.id}">Switch to</button>`}
         <button class="btn-sm btn-ghost" data-pfren="${p.id}">Rename</button>
         <button class="btn-sm btn-ghost" data-pfdup="${p.id}">Duplicate</button>
         ${active?'':`<button class="btn-sm btn-ghost" data-pfdel="${p.id}">✕</button>`}
@@ -579,43 +564,6 @@ function wireProfileEvents(){
   };
   $('settProfileNewCopy')?.addEventListener('click',()=>add(true));
   $('settProfileNewBlank')?.addEventListener('click',()=>add(false));
-}
-
-function renderMasterCard(){
-  const url = store.overlayUrls?.master || '';
-  const urlEl=$('settMasterUrl'); if(urlEl) urlEl.value = url;
-  $('settMasterCopy')?.addEventListener('click', ()=>navigator.clipboard.writeText(url));
-
-  const list=$('settMasterTools');
-  if(list){
-    const mt = masterTools();
-    list.innerHTML = MASTER_TOOL_DEFS.map(t=>
-      '<label class="checkrow" style="margin:4px 0"><input type="checkbox" class="master-en" data-id="'+t.id+'" '+(mt[t.id]===true?'checked':'')+'> '+esc(t.label)+'</label>'
-    ).join('');
-    list.querySelectorAll('input.master-en').forEach(cb=>{
-      cb.addEventListener('change', ()=>{
-        masterTools()[cb.dataset.id] = cb.checked;
-        invoke('save_app_settings',{ data: store.settings });
-        invoke('set_tool_visibility',{ tool: cb.dataset.id, visible: cb.checked }); // master updates live
-      });
-    });
-  }
-
-  const border=$('settMasterBorder');
-  if(border){
-    border.value = store.settings.masterBorderColor || '#ffc83d';
-    border.addEventListener('input', e=>{
-      store.settings.masterBorderColor = e.target.value;
-      invoke('save_app_settings',{ data: store.settings });
-      invoke('set_master_border',{ color: e.target.value });
-    });
-    $('settMasterBorderReset')?.addEventListener('click', ()=>{
-      border.value = '#ffc83d';
-      store.settings.masterBorderColor = '#ffc83d';
-      invoke('save_app_settings',{ data: store.settings });
-      invoke('set_master_border',{ color: '#ffc83d' });
-    });
-  }
 }
 
 // Delegated from the container, which already exists in the card markup, so

@@ -10,6 +10,7 @@ import {
 import { playSound as playAudioFile } from './audio.js';
 import { fontChoices } from './fonts.js';
 import { uiAlert, uiConfirm, uiPrompt, undoToast, toast } from './ui.js';
+import { createStage } from './stage.js';
 
 const { invoke } = window.__TAURI__.core;
 const dialog = window.__TAURI__.dialog;
@@ -676,12 +677,15 @@ export async function initCredits(){
 
   buildLeft();
 
-  const frame = $('creditsPreviewFrame');
-  const urls = store.overlayUrls || {};
-  if(frame && urls.credits){
-    frame.src = urls.credits + '?preview=1';
-    frame.addEventListener('load', ()=>sendPreview());
-  }
+  // The preview page runs in ?preview=1 mode and is fed the style and roster
+  // each time it loads.
+  createStage($('crStage'), {
+    title: 'Live preview',
+    sources: ()=>{
+      const urls = store.overlayUrls || {};
+      return [{ url: urls.credits ? urls.credits + '?preview=1' : '', full:true, id:'creditsPreviewFrame', onload: ()=>sendPreview() }];
+    },
+  });
 
   pushNow(); // seed overlay snapshot so a freshly opened browser source shows current styling immediately
 

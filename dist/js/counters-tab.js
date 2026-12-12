@@ -22,6 +22,7 @@ const PERMS  = [
   { v:'viewer',      l:'Everyone' },
   { v:'follower',    l:'Followers' },
   { v:'sub',         l:'Subscribers' },
+  { v:'vip',         l:'VIPs' },
   { v:'mod',         l:'Mods only' },
   { v:'broadcaster', l:'Broadcaster only' },
 ];
@@ -78,6 +79,8 @@ async function permitted(tier, d){
   if(tier==='broadcaster') return false;
   if(d.is_mod) return true;
   if(tier==='mod') return false;
+  if(d.is_vip) return true;
+  if(tier==='vip') return false;
   if(d.is_sub) return true;
   if(tier==='sub') return false;
   if(tier==='follower'){

@@ -47,6 +47,98 @@ function syncFull(){
   state.fullItems = out;
 }
 
+// ── Import from file ───────────────────────────────────────────────────────────
+// .txt: one entry per line. .csv: entry in the first column, optional weight in
+// the second (a whole number from 1 to 16, the same top weight as the
+// wheel's own x2 button; anything else counts as 1). A first
+// row whose second column is not a number, such as "name,weight", is taken as
+// a header and skipped. Blank lines and lines starting with # are ignored.
+
+function splitCsvLine(line){
+  const out = []; let cur = '', q = false;
+  for(let i = 0; i < line.length; i++){
+    const ch = line[i];
+    if(q){
+      if(ch === '"' && line[i+1] === '"'){ cur += '"'; i++; }
+      else if(ch === '"') q = false;
+      else cur += ch;
+    } else if(ch === '"') q = true;
+    else if(ch === ',' || ch === ';' || ch === '\t'){ out.push(cur); cur = ''; }
+    else cur += ch;
+  }
+  out.push(cur);
+  return out.map(x => x.trim());
+}
+
+function parseWheelFile(text, isCsv){
+  const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/)
+    .map(l => l.trim()).filter(l => l && !l.startsWith('#'));
+  const items = [];
+  lines.forEach((line, i) => {
+    if(!isCsv){ items.push({ name: line.slice(0, 120), weight: 1 }); return; }
+    const cols = splitCsvLine(line);
+    const name = (cols[0] || '').slice(0, 120);
+    const wRaw = (cols[1] || '').trim();
+    if(i === 0 && wRaw && !/^\d+$/.test(wRaw)) return;   // header row
+    if(!name) return;
+    const w = parseInt(wRaw, 10);
+    items.push({ name, weight: (w >= 1 && w <= 16) ? w : 1 });
+  });
+  return items;
+}
+
+// Replace / Add / Cancel. A shared ui.js dialog only has two buttons, and
+// Cancel must never quietly mean one of the other two.
+function askReplaceOrAdd(count, file){
+  return new Promise(resolve => {
+    const wrap = document.createElement('div');
+    wrap.className = 'spk-dlg-scrim';
+    wrap.style.zIndex = '9000';
+    wrap.innerHTML = '<div class="spk-dlg" role="dialog" aria-modal="true">'
+      + '<div class="spk-dlg-title">Import ' + count + ' entr' + (count === 1 ? 'y' : 'ies') + '</div>'
+      + '<div class="spk-dlg-msg">From ' + esc(file) + '. Replace what is on the wheel now, or add these to it?</div>'
+      + '<div class="spk-dlg-btns">'
+      + '<button type="button" class="btn-sm btn-ghost" data-v="">Cancel</button>'
+      + '<button type="button" class="btn-sm" data-v="add">Add to wheel</button>'
+      + '<button type="button" class="btn-sm btn-gold" data-v="replace">Replace wheel</button>'
+      + '</div></div>';
+    const done = v => { document.removeEventListener('keydown', onKey, true); wrap.remove(); resolve(v); };
+    const onKey = e => { if(e.key === 'Escape'){ e.preventDefault(); done(''); } };
+    document.addEventListener('keydown', onKey, true);
+    wrap.addEventListener('mousedown', e => { if(e.target === wrap) done(''); });
+    wrap.querySelectorAll('button[data-v]').forEach(b => b.addEventListener('click', () => done(b.dataset.v)));
+    document.body.appendChild(wrap);
+  });
+}
+
+async function importFromFile(){
+  if(state.spinning){ toast('Wait for the spin to finish first.', 'warn'); return; }
+  let path;
+  try{
+    path = await window.__TAURI__.dialog.open({ multiple:false, filters:[{ name:'Wheel list', extensions:['txt','csv'] }] });
+  }catch(e){ toast('Could not open the file picker: ' + e, 'err'); return; }
+  if(!path) return;
+  let text;
+  try{ text = await window.__TAURI__.fs.readTextFile(path); }
+  catch(e){ uiAlert('Could not read that file.\n\n' + e); return; }
+  const file = String(path).split(/[\\/]/).pop();
+  const items = parseWheelFile(text, /\.csv$/i.test(file));
+  if(!items.length){ uiAlert('No entries found in ' + file + '.'); return; }
+  const choice = await askReplaceOrAdd(items.length, file);
+  if(!choice) return;
+  if(choice === 'replace'){
+    state.items = items.map(x => ({ ...x }));
+    state.fullItems = items.map(x => ({ ...x }));
+    pendingRemoval = null;
+    $('wheelWinner').innerHTML = '';
+  } else {
+    items.forEach(x => state.items.push({ ...x }));
+    syncFull();
+  }
+  render();
+  toast((choice === 'replace' ? 'Wheel replaced with ' : 'Added ') + items.length + ' entr' + (items.length === 1 ? 'y' : 'ies') + ' from ' + file + '.', 'ok');
+}
+
 // ── Persist ────────────────────────────────────────────────────────────────────
 let saveTimer = null;
 function persist(){
@@ -262,7 +354,8 @@ function buildLeftColumn(){
     <h2>Subjects</h2>
     <label for="wBulkInput">Bulk add (one per line)</label>
     <textarea id="wBulkInput" placeholder="Math&#10;History&#10;Science"></textarea>
-    <div class="row mt"><button class="btn-sm btn-gold" id="wSetBtn">Set wheel from list</button><button class="btn-sm" id="wAppendBtn">Append</button></div>
+    <div class="row mt"><button class="btn-sm btn-gold" id="wSetBtn">Set wheel from list</button><button class="btn-sm" id="wAppendBtn">Append</button><button class="btn-sm btn-ghost" id="wImportBtn" title="Load entries from a .txt or .csv file">Import file…</button></div>
+    <div class="hint">Import: a .txt file with one entry per line, or a .csv with the entry in the first column and an optional weight (1 to 16) in the second.</div>
     <div class="row mt"><input type="text" id="wQuickAdd" placeholder="Add one subject…" style="flex:1"><button class="btn-sm" id="wQuickAddBtn">Add</button></div>
     <div id="wItemList" style="margin-top:10px"></div>
     <div class="row mt"><button class="btn-sm btn-ghost" id="wResetBtn">Reset to full list</button><label class="checkrow" style="margin:0"><input type="checkbox" id="wRemoveWinner" checked> Remove winner</label></div>
@@ -350,6 +443,7 @@ function wireWheelEvents(){
       state.items.push({name:n,weight:1});
     }); syncFull(); render();
   });
+  $('wImportBtn').addEventListener('click', importFromFile);
   $('wQuickAddBtn').addEventListener('click',quickAdd);
   $('wQuickAdd').addEventListener('keydown',e=>{ if(e.key==='Enter') quickAdd(); });
   function quickAdd(){ const v=$('wQuickAdd').value.trim();if(!v)return;state.items.push({name:v,weight:1});syncFull();$('wQuickAdd').value='';render(); }
@@ -465,13 +559,21 @@ async function loadRewards(){
   }catch(e){ const w=$('wTwWarn');if(w){w.textContent='⚠ '+e;w.style.display='block';} }
 }
 
+// The wheel fills the preview column: as wide as it is, less room for the
+// winner line above and the Spin button and URL bar below.
 function sizeCanvas(){
-  const avail=Math.min(window.innerWidth-450, window.innerHeight-220);
-  const s=Math.max(320,Math.min(520,avail));
-  const c=canvas(); c.width=s;c.height=s;
+  const c=canvas(); if(!c) return;
+  const col=c.closest('.right-col');
+  const cw=col ? col.clientWidth-48 : window.innerWidth-650;
+  const ch=col ? col.clientHeight-270 : window.innerHeight-220;
+  if(cw<=0 || ch<=0) return;   // tab hidden: keep the last size
+  const s=Math.round(Math.max(320,Math.min(1000,cw,ch)));
+  if(c.width===s) return;
+  c.width=s;c.height=s;
   const ptr=$('wPointer'); if(ptr) ptr.style.top=(Math.max(56,s*0.16)-26)+'px';
+  draw();
 }
-window.addEventListener('resize',()=>{ sizeCanvas();draw(); });
+window.addEventListener('resize',sizeCanvas);
 
 export async function initWheel(){
   buildLeftColumn();
@@ -503,6 +605,8 @@ export async function initWheel(){
   const ts=$('wThemeSelect'); if(ts) ts.value=state.themeName;
   refreshListSelect();
   sizeCanvas();
+  const col=canvas() && canvas().closest('.right-col');
+  if(col) new ResizeObserver(sizeCanvas).observe(col);   // also fires when the tab is first shown
   render();
   if(store.twitch.connected) loadRewards();
   window.addEventListener('spark-twitch-status', e=>{ if(e.detail?.connected) loadRewards(); });

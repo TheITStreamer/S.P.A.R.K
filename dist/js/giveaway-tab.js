@@ -4,7 +4,7 @@ import { $, esc, flash, renderOverlayBar } from './utils.js';
 const { invoke } = window.__TAURI__.core;
 
 let cfg = {
-  entryWord:'giveaway', allowViewer:true, allowFollower:true, allowSubscriber:true,
+  entryWord:'giveaway', allowViewer:true, allowFollower:true, allowSubscriber:true, allowVip:true,
   multiEntry:false, maxEntries:3, cooldownSecs:60,
   showEntryCount:true, winnerSeconds:8,
   chatEnabled: false,
@@ -42,19 +42,20 @@ function pushOverlay(){
 // In-flight guard: the awaited follower lookup yields, so two rapid messages
 // from the same user could both pass the duplicate check and enter twice.
 const entering = new Set();
-async function tryEnter(username, userId, display, isMod, isSub){
+async function tryEnter(username, userId, display, isMod, isSub, isVip){
   if(!open) return;
   if(entering.has(userId)) return;
   entering.add(userId);
-  try{ await doEnter(username, userId, display, isMod, isSub); }
+  try{ await doEnter(username, userId, display, isMod, isSub, isVip); }
   finally{ entering.delete(userId); }
 }
-async function doEnter(username, userId, display, isMod, isSub){
+async function doEnter(username, userId, display, isMod, isSub, isVip){
   const now = Date.now();
   // Eligibility: mods/broadcaster always pass; otherwise must match at least one allowed category
   if(!isMod){
     let eligible = cfg.allowViewer;
     if(!eligible && cfg.allowSubscriber && isSub) eligible = true;
+    if(!eligible && cfg.allowVip !== false && isVip) eligible = true;
     if(!eligible && cfg.allowFollower){
       try{
         eligible = await invoke('twitch_check_follower',{ userId, broadcasterId: store.twitch.userId });
@@ -191,6 +192,7 @@ function buildLeft(){
     <label class="checkrow"><input type="checkbox" id="gaAllowViewer" checked> Viewers</label>
     <label class="checkrow"><input type="checkbox" id="gaAllowFollower" checked> Followers</label>
     <label class="checkrow"><input type="checkbox" id="gaAllowSub" checked> Subscribers</label>
+    <label class="checkrow"><input type="checkbox" id="gaAllowVip" checked> VIPs</label>
     <hr class="sep">
     <label class="checkrow"><input type="checkbox" id="gaMultiEntry"> Allow multiple entries</label>
     <div id="gaMultiOpts" style="display:none;margin-top:8px">
@@ -234,6 +236,7 @@ function wireEvents(){
   $('gaAllowViewer').addEventListener('change',e=>{ cfg.allowViewer=e.target.checked;persist(); });
   $('gaAllowFollower').addEventListener('change',e=>{ cfg.allowFollower=e.target.checked;persist(); });
   $('gaAllowSub').addEventListener('change',e=>{ cfg.allowSubscriber=e.target.checked;persist(); });
+  $('gaAllowVip').addEventListener('change',e=>{ cfg.allowVip=e.target.checked;persist(); });
   $('gaMultiEntry').addEventListener('change',e=>{ cfg.multiEntry=e.target.checked;$('gaMultiOpts').style.display=e.target.checked?'block':'none';persist(); });
   $('gaMaxEntries').addEventListener('change',e=>{ cfg.maxEntries=Math.max(1,+e.target.value);persist(); });
   $('gaCooldown').addEventListener('change',e=>{ cfg.cooldownSecs=Math.max(0,+e.target.value);persist(); });
@@ -256,7 +259,7 @@ function wireEvents(){
     const isGaCmd = msg===`!${word}` || msg===`!${word} open` || msg===`!${word} close` || msg==='!draw';
     if(isGaCmd && toolBlocked('giveaway', d.display||d.username)) return;
     // entry command
-    if(msg===`!${word}`) tryEnter(d.username,d.user_id,d.display,d.is_mod,d.is_sub);
+    if(msg===`!${word}`) tryEnter(d.username,d.user_id,d.display,d.is_mod,d.is_sub,d.is_vip);
     // mod controls
     if(isMod){
       if(msg===`!${word} open`) setOpen(true);
@@ -277,6 +280,7 @@ export async function initGiveaway(){
   if($('gaAllowViewer')) $('gaAllowViewer').checked=cfg.allowViewer;
   if($('gaAllowFollower')) $('gaAllowFollower').checked=cfg.allowFollower;
   if($('gaAllowSub')) $('gaAllowSub').checked=cfg.allowSubscriber;
+  if($('gaAllowVip')) $('gaAllowVip').checked=cfg.allowVip!==false;
   if($('gaMultiEntry')){ $('gaMultiEntry').checked=cfg.multiEntry; $('gaMultiOpts').style.display=cfg.multiEntry?'block':'none'; }
   if($('gaMaxEntries')) $('gaMaxEntries').value=cfg.maxEntries;
   if($('gaCooldown')) $('gaCooldown').value=cfg.cooldownSecs;
