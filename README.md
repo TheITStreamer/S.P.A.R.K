@@ -1,55 +1,65 @@
-# S.P.A.R.K. (BETA)
-Some things may be a little janky/not work properly.
-
+# S.P.A.R.K.
 Streaming Panel for Alerts, Redeems and Key-tools. A Windows app for Twitch streamers. Everything will run locally on your PC.
 
 ## A.I Disclaimer
 I do not claim to be a programmer or having made this. Yes, I prompted Claude and reviewed, tested, self QA'd and tweaked. I knew
 what the outcomes should be and understand the issues enough to be able to redirect Claude to be able to fix as I do have an IT
 background. I completely understand if you do not trust this project but I wanted to make it clear that I orginally made this for
-just myself and decided to share incase someone else was interested. I do not claim to be the creator, I just gave prompts and if
-it was good, I went with it. 
+just myself and decided to share incase someone else was interested. I do not claim to be the creator, I just gave prompts reviewed 
+the output, and tweaked as needed and if it was good, I went with it. The logo, I created myself with Canva/Krita.
 
 ## What it does
 
+* **Home** - A screen that gives you a short overview of your stream with some commands.
+<img width="1612" height="932" alt="image" src="https://github.com/user-attachments/assets/2fe2d59c-ef2f-48f2-9043-a46e999aa415" />
+
 * **Broadcast** - your title, category and tags without leaving SPARK, with saved presets that set all three at once. Live chat with timeout, ban, delete and pin. Raid, shoutout, polls and predictions with saved templates. Emote only, subs only and followers only chat, ad breaks and snooze.
-<img width="1435" height="1018" alt="image" src="https://github.com/user-attachments/assets/90563071-ae89-467b-8aee-6ccc3cf484ca" />
+<img width="1612" height="932" alt="image" src="https://github.com/user-attachments/assets/411ae8be-e794-435e-9f0f-085fdde3b68a" />
 
 * **Wheel** - spin a wheel to pick from a list. Can be triggered by channel point redeems.
-<img width="1435" height="1018" alt="image" src="https://github.com/user-attachments/assets/51c6719f-af05-4eb3-aea4-defa9c3a9b0f" />
+<img width="1612" height="932" alt="image" src="https://github.com/user-attachments/assets/988851ce-9530-4068-bed0-140e884d7a7e" />
 
 * **Giveaway** - viewers enter by typing a word in chat. Draw a winner with a slot machine overlay.
-<img width="1568" height="1018" alt="image" src="https://github.com/user-attachments/assets/797a50c5-5fa8-457d-a4ed-dce7a1095a13" />
+<img width="1612" height="932" alt="image" src="https://github.com/user-attachments/assets/acc9d788-4d18-447b-8f9d-c0efd209694d" />
 
 * **Timers** - countdown or stopwatch timers, started manually, by redeem, or by chat command.
-<img width="1568" height="1018" alt="image" src="https://github.com/user-attachments/assets/810ce522-7a5e-44aa-9f3d-9b034d1a2578" />
+<img width="1612" height="932" alt="image" src="https://github.com/user-attachments/assets/f7abce2a-83f6-4cff-ab16-02a6a4967b64" />
 
 * **Tasks** - shared to do list for you and your viewers using `!task` commands as well as a pomodoro timer with its own commands. 
-<img width="1568" height="1018" alt="image" src="https://github.com/user-attachments/assets/153110ae-ca07-482b-b775-e89436c04102" />
+<img width="1612" height="932" alt="image" src="https://github.com/user-attachments/assets/79ae78fa-b5f1-41c9-be90-38710a6504ad" />
 
 * **Goals** - animated progress bars for followers, subs, bits, or custom chat commands.
-<img width="1568" height="1018" alt="image" src="https://github.com/user-attachments/assets/81cc77d3-9ffd-4fa0-849a-1405c92dffa8" />
+<img width="1612" height="932" alt="image" src="https://github.com/user-attachments/assets/f1292ba2-13a5-480e-a74b-c2f44ea8133b" />
 
 * **Check-ins** - popup when a viewer redeems a check-in reward, with lifetime counts.
-<img width="1568" height="1018" alt="image" src="https://github.com/user-attachments/assets/5b75f45c-e89c-4503-bd5b-327a0454a708" />
+<img width="1612" height="932" alt="image" src="https://github.com/user-attachments/assets/18d42661-2c5e-4080-b38b-5b64f7513fcf" />
 
 * **Chat** - fully styled chat overlay with per role colors, follow and sub alerts, and animated emotes.
-<img width="1568" height="1018" alt="image" src="https://github.com/user-attachments/assets/092b207c-afee-49d6-b235-4628a48e052d" />
+<img width="1612" height="932" alt="image" src="https://github.com/user-attachments/assets/0ddbefaf-9394-4f18-913a-30b8f0d28daf" />
 
 * **Counters** - death counters, hug counters, any number chat can raise or lower with a command.
-<img width="1568" height="1018" alt="image" src="https://github.com/user-attachments/assets/be7fb92a-a360-41bd-bb81-3664b69fbb88" />
+<img width="1612" height="932" alt="image" src="https://github.com/user-attachments/assets/fd8862a7-fc40-43d6-91a2-b30b6c263a31" />
 
 * **Commands** - your own `!commands` and rotating auto messages. Each command can chain several actions: reply in chat, play a sound, show a popup on an overlay, drive another tool, or wait in between.
-<img width="1568" height="1018" alt="image" src="https://github.com/user-attachments/assets/4f3449e2-9499-4b54-ba3c-fbb3b8daf100" />
+<img width="1612" height="932" alt="image" src="https://github.com/user-attachments/assets/7251c0d1-9806-498f-936d-cf602f8461c1" />
 
 * **Song Request** - viewers request songs with channel points or `!sr`. Plays through YouTube Music via [Pear Desktop](https://github.com/pear-devs/pear-desktop).
-<img width="1568" height="1018" alt="image" src="https://github.com/user-attachments/assets/7891414c-6eeb-49e0-abb7-2c43668a2f93" />
+<img width="1612" height="932" alt="image" src="https://github.com/user-attachments/assets/cd49504d-0895-4c09-83d3-d2f6fa130307" />
 
 * **Credits** - end of stream rolling credits for mods, VIPs, subs, followers and chatters, plus a free text special thanks section. Only viewers who actually chatted get included. Pick a style preset or customize colors, fonts, scroll direction/speed, and section order yourself.
-<img width="1568" height="1018" alt="image" src="https://github.com/user-attachments/assets/0feb953a-7a1a-4961-8e3c-fb99f2c03a01" />
+<img width="1612" height="932" alt="image" src="https://github.com/user-attachments/assets/8627598d-2515-402e-98e4-a6740370aa4d" />
 
 * **D.I.Y** - build your own chat and alert widgets. Style them with the visual designer or write your own CSS, pick a Google Font, and watch the live preview update while you edit. Alerts cover follows, subs, bits and raids with editable text and a sound. Chat can scroll any direction, tilt, show events inline, and stay single line if you want. Copy the widget URL into OBS and it runs off your live Twitch chat.
-<img width="1568" height="1018" alt="image" src="https://github.com/user-attachments/assets/6135a221-cb83-4cf6-831e-fc3119e9cf28" />
+<img width="1612" height="932" alt="image" src="https://github.com/user-attachments/assets/ee2a92d8-0dad-4e2c-a3ab-044d10ae964a" />
+
+* **Quotes** - Have you chat create and summon quotes!
+<img width="1609" height="927" alt="image" src="https://github.com/user-attachments/assets/d9b4c313-dd4f-4a47-a1ef-e847c2c13bc6" />
+
+* **Dates** - Save important dates such as releases, birthdays or anniversaries for yourself or your chat!
+<img width="1612" height="932" alt="image" src="https://github.com/user-attachments/assets/872e2afb-77f3-4f34-9bc8-b77e83df6435" />
+
+* **Master Overlay** - Have one url with a designer to layout your Overlay so you dont need multiple sources>
+<img width="1612" height="932" alt="image" src="https://github.com/user-attachments/assets/377d21b6-0592-4606-8a66-6dafba32bb39" />
 
 Every tool has its own OBS browser source overlay. There is also a master overlay that can show several tools in one source, set up from the Settings tab, with drag and resize layout editing right in the browser.
 
