@@ -390,7 +390,7 @@ function buildLeftColumn(){
     <div class="warn" id="wAnnounceWarn" style="display:none"></div>
   </div>
   <div class="card">
-    <h2>OBS Overlay</h2>
+    <h2>OBS Overlay <span class="tip-q" tabindex="0" title="Wheel shows up late in OBS, but on time in Meld or a normal browser? OBS slows down the timers of browser sources. Fix: right-click your OBS shortcut, open Properties, and add a space then --disable-background-timer-throttling to the end of Target, after the closing quote. Then open OBS from that shortcut.">?</span></h2>
     <label for="wWinnerSecs">Show winner for (seconds)</label>
     <input type="number" id="wWinnerSecs" min="1" max="60" value="5" style="width:80px">
   </div>

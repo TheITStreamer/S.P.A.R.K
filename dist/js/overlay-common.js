@@ -16,6 +16,25 @@
   document.head.appendChild(l);
 })();
 
+// Room for shadows. A Master Overlay box can be given extra room on every side
+// (?pad=<px>) so drop shadows are not cut off at the box edge. The page is then
+// bigger than the box, so the body is shrunk back to the box and made the frame
+// that fixed-position content fills; anything past it, like a shadow, still
+// shows in the extra room.
+(function applyPad(){
+  if(typeof document === 'undefined') return;
+  let p = 0;
+  try{ p = parseInt(new URLSearchParams(location.search).get('pad'), 10) || 0; }catch(e){}
+  if(!(p > 0 && p <= 200)) return;
+  if(document.getElementById('spark-pad-css')) return;
+  const s = document.createElement('style');
+  s.id = 'spark-pad-css';
+  s.textContent = 'html{overflow:hidden!important}'
+    + 'body{position:fixed!important;left:' + p + 'px!important;top:' + p + 'px!important;right:' + p + 'px!important;bottom:' + p + 'px!important;'
+    + 'width:auto!important;height:auto!important;margin:0!important;overflow:visible!important;transform:translate(0,0)}';
+  (document.head || document.documentElement).appendChild(s);
+})();
+
 const handlers = {};
 let since = 0;
 // SPARK's launch id, from the first reply. A different one later means SPARK

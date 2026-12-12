@@ -75,6 +75,16 @@ const DEFAULTS = {
 const DIY_DEFAULT = { x:750, y:330, w:420, h:420 };
 function defaultFor(tool){ return DEFAULTS[tool] || DIY_DEFAULT; }
 
+// Boxes SPARK marks with room for shadows sit this much bigger on every side,
+// and their page is told to keep its content inside the box (?pad=).
+const PAD = 60;
+let pads = {};
+let order = [];
+function srcOf(frame, tool){
+  const base = frame.dataset.src;
+  return pads[tool] ? base + (base.includes('?') ? '&' : '?') + 'pad=' + PAD : base;
+}
+
 // Boxes beyond the eight built into this page (chat, counters, the song queue
 // and each D.I.Y widget, "diy:<id>") are added the first time SPARK names
 // them. Only names of that shape are accepted.
@@ -120,18 +130,28 @@ function applyVisibility(tool, visible){
   const frame = panel.querySelector('iframe');
   if(!frame) return;
   if(visible){
-    if(frame.dataset.loaded !== '1'){ frame.src = frame.dataset.src; frame.dataset.loaded = '1'; }
-  } else if(frame.dataset.loaded === '1'){
+    const want = srcOf(frame, tool);
+    if(frame.dataset.loaded !== want){ frame.src = want; frame.dataset.loaded = want; }
+  } else if(frame.dataset.loaded){
     frame.src = 'about:blank'; frame.dataset.loaded = '';
   }
 }
 
 // ── Apply layout to a panel ────────────────────────────────────────────────────
 function applyLayout(panel, layout){
-  panel.style.left   = layout.x + 'px';
-  panel.style.top    = layout.y + 'px';
-  panel.style.width  = layout.w + 'px';
-  panel.style.height = layout.h + 'px';
+  const p = pads[panel.dataset.tool] ? PAD : 0;
+  panel.style.left   = (layout.x - p) + 'px';
+  panel.style.top    = (layout.y - p) + 'px';
+  panel.style.width  = (layout.w + p * 2) + 'px';
+  panel.style.height = (layout.h + p * 2) + 'px';
+}
+
+// SPARK's tool list runs front to back; the first one sits on top.
+function applyOrder(){
+  allPanels().forEach(panel=>{
+    const i = order.indexOf(panel.dataset.tool);
+    panel.style.zIndex = i < 0 ? '0' : String(order.length - i);
+  });
 }
 
 // ── Boot ──────────────────────────────────────────────────────────────────────
@@ -165,11 +185,14 @@ function applySet(sets){
   setsKnown = true;
   const mine = sets[myId] || null;
   const tools = (mine && mine.tools) || {};
+  pads = (mine && mine.pads && typeof mine.pads === 'object') ? mine.pads : {};
+  order = (mine && Array.isArray(mine.order)) ? mine.order : [];
   Object.keys(tools).forEach(t => { if(tools[t] === true) panelFor(t); });
   // The first Master Overlay may have no layout in SPARK yet. It keeps the one
   // this browser source saved and offers it to SPARK.
   if(mine && !mine.layouts && myId === 'main'){ applyAll(local); offerLocalLayout(); }
   else applyAll((mine && mine.layouts) || {});
+  applyOrder();
   allPanels().forEach(panel=>{ const t = panel.dataset.tool; applyVisibility(t, tools[t] === true); });
 }
 

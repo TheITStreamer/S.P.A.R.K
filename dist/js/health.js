@@ -227,7 +227,8 @@ async function openSim(anchor){
     + '<div class="sim-row"><input type="text" id="simInput" placeholder="Redeem text (optional)"><button type="button" class="btn-sm" data-sim="redeem">Redeem</button></div>'
     + '<div class="sim-row"><select id="simRole" style="flex:0 0 110px"><option value="viewer">Viewer</option><option value="sub">Sub</option><option value="vip">VIP</option><option value="mod">Mod</option><option value="broadcaster">You</option></select>'
     + '<input type="text" id="simChatText" placeholder="Chat line, e.g. !discord"><button type="button" class="btn-sm" data-sim="chat">Send</button></div>'
-    + '<label class="checkrow" style="margin:8px 0 0;font-size:.76rem"><input type="checkbox" id="simCount"> Count toward goals, check-ins and credits</label>';
+    + '<label class="checkrow" style="margin:8px 0 0;font-size:.76rem"><input type="checkbox" id="simCount"> Count toward goals, check-ins and credits</label>'
+    + '<div class="hint" style="margin:2px 0 0;font-size:.72rem">Left off, tests still show and play on your overlays but do not change your saved numbers.</div>';
 
   const r = anchor.getBoundingClientRect();
   menu.style.top = (r.bottom + 6) + 'px';

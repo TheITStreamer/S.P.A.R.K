@@ -306,6 +306,13 @@ function shapeCard(card, rs, bgCol){
   }
 }
 
+// A text outline drawn behind the letters, so it sits outside them.
+function strokeCss(width, color){
+  const w = Math.min(8, Math.max(0, Number(width)||0));
+  if(!w) return '';
+  return `-webkit-text-stroke:${w*2}px ${safeColor(color,'#000000')};paint-order:stroke fill`;
+}
+
 function renderMessage(ev){
   const l = CFG.layout;
   const rs = styleFor(ev);
@@ -378,6 +385,7 @@ function renderMessage(ev){
     `font-style:${rs.nameItalic?'italic':'normal'}`,
     rs.nameSize>0 ? `font-size:${rs.nameSize}px` : '',
     rs.nameTransform && rs.nameTransform!=='none' ? `text-transform:${rs.nameTransform}` : '',
+    strokeCss(rs.nameStroke, rs.nameStrokeColor),
   ].filter(Boolean).join(';');
   inner += `<span class="chat-user" style="${nameCss}">${escHtml(ev.display||ev.username||'')}</span>`;
   const login = String(ev.username||'').toLowerCase();
@@ -394,6 +402,7 @@ function renderMessage(ev){
   const textCss = [
     ev.action ? 'font-style:italic' : '',
     rs.msgTransform && rs.msgTransform!=='none' ? `text-transform:${rs.msgTransform}` : '',
+    strokeCss(rs.msgStroke, rs.msgStrokeColor),
     `--fxd:${dur}s`,
     `--flash:${safeColor((l.fx||{}).flashColor,'#ffd23f')}`,
     fx.bangs ? FX.bangVars(fx.bangs) : '',
@@ -549,6 +558,18 @@ if(!DEMO){
 
 setTool('chat');
 startPolling();
+
+// The Chat tab's "Send to preview" button. Only the SPARK window holding this
+// page in its live preview sends it, so a message from it never reaches OBS.
+if(window.parent !== window){
+  window.addEventListener('message', e=>{
+    if(e.source !== window.parent) return;
+    const d = e.data;
+    if(!d) return;
+    if(d.type === 'spark-chat-test' && d.ev && typeof d.ev === 'object') renderMessage(d.ev);
+    else if(d.type === 'spark-chat-test-alert' && (d.kind === 'follow' || d.kind === 'sub')) renderAlert(d.kind, String(d.name || 'TestViewer'));
+  });
+}
 
 // ── Demo mode: cycles through every role, the extras and both alerts so the
 // settings panel's live preview shows each option in motion. ──────────────────

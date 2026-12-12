@@ -6,6 +6,7 @@ use crate::Shared;
 
 // Overlay pages compiled in at build time
 const MASTER_HTML:   &str = include_str!("../../dist/overlays/master.html");
+const GUIDE_HTML:    &str = include_str!("../../dist/guide.html");
 const WHEEL_HTML:    &str = include_str!("../../dist/overlays/wheel.html");
 const GIVEAWAY_HTML: &str = include_str!("../../dist/overlays/giveaway.html");
 const TIMERS_HTML:   &str = include_str!("../../dist/overlays/timers.html");
@@ -162,6 +163,7 @@ fn handle(app: &tauri::AppHandle, request: tiny_http::Request) {
         "/chat"                   => { html(request, CHAT_HTML);      return; }
         "/counters"               => { html(request, COUNTERS_HTML);  return; }
         "/credits"                => { html(request, CREDITS_HTML);  return; }
+        "/guide"                  => { html(request, GUIDE_HTML);    return; }
         "/commands"               => { html(request, COMMANDS_HTML); return; }
         "/commands/image"         => { serve_command_image(app, request, &url); return; }
         "/diy"                    => { serve_diy(app, request, &url); return; }

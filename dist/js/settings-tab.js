@@ -70,7 +70,11 @@ export async function initSettings(){
       <span class="tag" style="background:var(--warn-bg);color:var(--warn-ink);border-color:var(--warn-bg)">BETA</span>
     </div>
     <div class="hint mt">This build is still in active development, not a 1.0 release. Expect rough edges, and please report anything odd.</div>
-    <button class="btn-sm btn-ghost mt" id="settCheckUpd">Check for updates</button>
+    <div class="row mt" style="gap:8px;flex-wrap:wrap">
+      <button class="btn-sm" id="settGuide">Open the SPARK guide</button>
+      <button class="btn-sm btn-ghost" id="settCheckUpd">Check for updates</button>
+    </div>
+    <div class="hint" style="margin-top:6px">The guide opens in your web browser: setup, every tab, and every chat command.</div>
     <div class="hint" id="settUpdMsg" style="margin-top:6px"></div>
   </div>
   <div class="card">
@@ -318,7 +322,19 @@ async function copyManual(){
   }));
 }
 
+// The guide is served by SPARK's own overlay server, so it opens in the
+// default web browser at the same address the overlays use.
+function openGuide(){
+  const base = (store.overlayUrls || {}).master || '';
+  let url = '';
+  try{ url = new URL(base).origin + '/guide'; }catch(e){}
+  if(!url){ toast('The guide is not ready yet. Try again in a moment.', 'warn'); return; }
+  try{ if(window.__TAURI__.opener) window.__TAURI__.opener.openUrl(url); else window.open(url, '_blank'); }
+  catch(_){ window.open(url, '_blank'); }
+}
+
 function wireSettingsEvents(){
+  $('settGuide')?.addEventListener('click', openGuide);
   $('settManualCopy')?.addEventListener('click', copyManual);
   $('settTwAuthBtn').addEventListener('click',startAuth);
   $('settTwLogout').addEventListener('click',doLogout);

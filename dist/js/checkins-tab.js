@@ -1,4 +1,4 @@
-import { store, toolBlocked } from './store.js';
+import { store, toolBlocked, toolEnabled } from './store.js';
 import { $, esc, renderOverlayBar } from './utils.js';
 import { playSound as playAudioFile } from './audio.js';
 import { fontOptionsHtml } from './fonts.js';
@@ -48,9 +48,18 @@ async function getAvatar(userId){
 }
 
 // ── Check-in handling ─────────────────────────────────────────────────────────
-async function handleRedeem(rewardId, userId, userDisplay){
+// A test redeem (from the Simulate menu, not set to count) plays the sound and
+// shows the overlay as a real one would, but saves nothing: no count goes up,
+// the first claim stays open and the viewer can be tested again.
+async function handleRedeem(rewardId, userId, userDisplay, test){
   // First claim check
-  if(!firstClaimedThisStream && firstClaim.rewardId === rewardId){
+  if(test && firstClaim.rewardId === rewardId){
+    const avatar = await getAvatar(userId);
+    playSfx(firstClaim.sfx);
+    invoke('checkins_overlay_event',{ event:{
+      type:'first', cfg: { ...firstClaim, winner: { display: userDisplay, avatar } },
+    }});
+  } else if(!firstClaimedThisStream && firstClaim.rewardId === rewardId){
     firstClaimedThisStream = true;
     const avatar = await getAvatar(userId);
     firstClaim.winner = { display: userDisplay, avatar };
@@ -65,17 +74,21 @@ async function handleRedeem(rewardId, userId, userDisplay){
   // Regular check-in configs
   for(const cfg of configs){
     if(!cfg.anyRedeem && cfg.rewardId !== rewardId) continue;
-    if(!checkedInThisStream[cfg.id]) checkedInThisStream[cfg.id] = new Set();
-    if(checkedInThisStream[cfg.id].has(userId)) continue; // already checked in this stream
-    checkedInThisStream[cfg.id].add(userId);
+    let count;
+    if(test){
+      count = (((cfg.counts||{})[userId]||{}).total||0) + 1;
+    } else {
+      if(!checkedInThisStream[cfg.id]) checkedInThisStream[cfg.id] = new Set();
+      if(checkedInThisStream[cfg.id].has(userId)) continue; // already checked in this stream
+      checkedInThisStream[cfg.id].add(userId);
 
-    // Increment lifetime count
-    if(!cfg.counts) cfg.counts={};
-    if(!cfg.counts[userId]) cfg.counts[userId]={ display:userDisplay, total:0 };
-    cfg.counts[userId].total++;
-    cfg.counts[userId].display = userDisplay;
-
-    const count = cfg.counts[userId].total;
+      // Increment lifetime count
+      if(!cfg.counts) cfg.counts={};
+      if(!cfg.counts[userId]) cfg.counts[userId]={ display:userDisplay, total:0 };
+      cfg.counts[userId].total++;
+      cfg.counts[userId].display = userDisplay;
+      count = cfg.counts[userId].total;
+    }
     const text = (cfg.text||'{name} has checked in {count} times!')
       .replace(/\{name\}/g, userDisplay)
       .replace(/\{count\}/g, count);
@@ -93,6 +106,7 @@ async function handleRedeem(rewardId, userId, userDisplay){
       fontSize: cfg.fontSize||15,
       pos: cfg.pos||'bottom-right',
     }});
+    if(test) continue;
     renderCountsForConfig(cfg);
     persist();
   }
@@ -105,12 +119,14 @@ function playSfx(path, force){
 // ── Twitch redeems ────────────────────────────────────────────────────────────
 window.addEventListener('spark-redeem', e=>{
   const d=e.detail;
-  // Simulated events leave saved counts alone unless asked to count.
-  if(d && d._test) return;
   const rewardId=d.reward_id;
   const targetsCheckin = (firstClaim.rewardId===rewardId) || configs.some(c=>c.anyRedeem||c.rewardId===rewardId);
-  if(targetsCheckin && toolBlocked('checkins', d.user_name||'someone')) return;
-  handleRedeem(rewardId, d.user_id, d.user_name||'someone');
+  // Simulated redeems show and play, but leave saved counts alone unless the
+  // Simulate menu is set to count them. A switched-off tool stays quiet for
+  // them rather than telling chat.
+  const test = !!(d && d._test);
+  if(targetsCheckin && (test ? !toolEnabled('checkins') : toolBlocked('checkins', d.user_name||'someone'))) return;
+  handleRedeem(rewardId, d.user_id, d.user_name||'someone', test);
 });
 
 // ── Config card rendering ─────────────────────────────────────────────────────

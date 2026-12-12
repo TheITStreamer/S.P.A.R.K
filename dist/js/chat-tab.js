@@ -59,6 +59,7 @@ function persist(){
   saveTimer = setTimeout(pushNow, 200);
 }
 function pushNow(){
+  syncLinked();
   if(chatStage) chatStage.refresh();
   invoke('save_chat', { data: cfg });
   // The first-message times are only used here, so the overlay is not sent them.
@@ -110,12 +111,19 @@ function rgbaOf(hex, opacity){
   const n = parseInt(m[1],16), a = Number(opacity);
   return `rgba(${n>>16},${(n>>8)&255},${n&255},${Number.isFinite(a) ? Math.max(0,Math.min(1,a)) : 1})`;
 }
+// A text outline drawn behind the letters, so it sits outside them.
+function strokeCss(width, color){
+  const w = Math.min(8, Math.max(0, Number(width)||0));
+  if(!w) return '';
+  const c = /^#[0-9a-f]{6}$/i.test(String(color||'')) ? color : '#000000';
+  return `-webkit-text-stroke:${w*2}px ${c};paint-order:stroke fill`;
+}
 function sampleLine(role, name, text){
   const r = role || {};
   const none = r.shape === 'none';
   const radius = r.shape === 'pill' ? 10 : (r.shape === 'square' || none) ? 0 : 6;
   const border = !none && Number(r.borderWidth) ? `1px solid ${r.borderColor}` : '0';
-  return `<span class="pick-sample" style="background:${none ? 'transparent' : rgbaOf(r.bgColor, r.bgOpacity)};border:${border};border-radius:${radius}px;font-family:'${esc(r.font||'Segoe UI')}',sans-serif;font-weight:${Number(r.fontWeight)||600};margin-top:3px"><b style="color:${r.usernameColor||'#fff'}">${name}</b> <span style="color:${r.textColor||'#fff'}">${text}</span></span>`;
+  return `<span class="pick-sample" style="background:${none ? 'transparent' : rgbaOf(r.bgColor, r.bgOpacity)};border:${border};border-radius:${radius}px;font-family:'${esc(r.font||'Segoe UI')}',sans-serif;font-weight:${Number(r.fontWeight)||600};margin-top:3px"><b style="color:${r.usernameColor||'#fff'};${strokeCss(r.nameStroke, r.nameStrokeColor)}">${name}</b> <span style="color:${r.textColor||'#fff'};${strokeCss(r.msgStroke, r.msgStrokeColor)}">${text}</span></span>`;
 }
 function presetSample(name){
   const p = applyPreset(name);
@@ -464,80 +472,286 @@ function activeStyle(){
   if(isViewerKey(activeRole)) return cfg.viewers[activeRole.slice(2)];
   return cfg.roles[activeRole];
 }
+// ── Role & Viewer Styles ─────────────────────────────────────────────────────
+// One big sample message shows the style being edited at true size. Click the
+// part to change (bubble, name, message or icon) and a small panel opens with
+// only that part's settings. The sample redraws on every change, so there is
+// no waiting for the preview to loop round to that role. "Show every setting
+// as a list" swaps the panel for all the settings at once.
+//
+// A role other than Everyone can be set to "Same as Everyone": it then copies
+// Everyone's style every time Everyone changes (syncLinked), so the overlay
+// needs nothing new to show it.
+const RS_CHIP = { everyone:'Everyone', follower:'Followers', subscriber:'Subs', vip:'VIPs', moderator:'Mods', broadcaster:'You' };
+const RS_PART = { bubble:'Bubble', name:'Name', message:'Message', icon:'Icon' };
+const RS_SAMPLE_TEXT = 'hype in the chat!';
+const RS_AUTO_COLOR = '#ff8f4c';
+const RS_LIST_KEY = 'spark_chat_rs_list';
+const RS_SYSTEM_FONTS = new Set(['segoe ui','arial','verdana','tahoma','georgia','times new roman','courier new','consolas','impact','comic sans ms','trebuchet ms','calibri','cambria']);
+let rsPart = '';
+let rsCopyOpen = false;
+let rsListMode = false;
+try{ rsListMode = localStorage.getItem(RS_LIST_KEY) === '1'; }catch(e){}
+const rsLoadedFonts = new Set();
+
+function rsClone(o){ return JSON.parse(JSON.stringify(o || {})); }
+
+// Roles set to "Same as Everyone" take Everyone's current style.
+function syncLinked(){
+  if(!cfg.roles || !cfg.roles.everyone) return;
+  ROLE_KEYS.forEach(k=>{
+    if(k === 'everyone') return;
+    const r = cfg.roles[k];
+    if(r && r.sameAsEveryone) cfg.roles[k] = { ...rsClone(cfg.roles.everyone), sameAsEveryone:true };
+  });
+}
+
+// Google fonts typed by name are fetched the same way the overlay fetches them,
+// so the sample shows them too. Built-in and imported fonts are already loaded.
+function rsLoadFont(font, weight, italic){
+  if(!font || RS_SYSTEM_FONTS.has(font.toLowerCase())) return;
+  const w = Number(weight) || 400, i = italic ? 1 : 0;
+  [[400,0],[w,i]].forEach(([ww,ii])=>{
+    const key = font+'|'+ww+'|'+ii;
+    if(rsLoadedFonts.has(key)) return;
+    rsLoadedFonts.add(key);
+    const fam = encodeURIComponent(font).replace(/%20/g,'+');
+    const l = document.createElement('link');
+    l.rel = 'stylesheet';
+    l.href = `https://fonts.googleapis.com/css2?family=${fam}:${ii?'ital,wght@1,':'wght@'}${ww}&display=swap`;
+    document.head.appendChild(l);
+  });
+}
+function rsSafeColor(c, fallback){ return /^#[0-9a-f]{3,8}$/i.test(String(c||'')) ? c : fallback; }
+function rsFont(f){ return String(f||'').replace(/['"\\;<>{}]/g,''); }
+
+const RS_SAMPLE_NAME = { everyone:'Viewer', follower:'Follower', subscriber:'Subscriber', vip:'VIP', moderator:'Moderator' };
+function rsSampleName(){
+  if(isViewerKey(activeRole)) return activeRole.slice(2);
+  if(activeRole === 'broadcaster') return (store.twitch && (store.twitch.displayName || store.twitch.login)) || 'You';
+  return RS_SAMPLE_NAME[activeRole] || 'Viewer';
+}
+
+// Draws one message the way the chat overlay does (chat.html renderMessage).
+function sampleHtml(r){
+  const shape = r.shape || 'rounded';
+  const size = Number(r.fontSize) || 15;
+  const nameFont = r.nameFont || r.font || 'Segoe UI';
+  rsLoadFont(r.font, r.fontWeight, r.italic);
+  rsLoadFont(nameFont, r.nameWeight || 800, r.nameItalic);
+  const bg = rgbaOf(rsSafeColor(r.bgColor,'#1e1838'), r.bgOpacity == null ? .85 : r.bgOpacity);
+  const css = [
+    `background:${shape==='none' ? 'transparent' : bg}`,
+    `padding:${shape==='none' ? '2px 4px' : shape==='hex' ? '6px 22px' : '6px 12px'}`,
+    `font-family:'${rsFont(r.font||'Segoe UI')}',sans-serif`,
+    `font-size:${size}px`,
+    `font-weight:${Number(r.fontWeight)||600}`,
+    `font-style:${r.italic?'italic':'normal'}`,
+    `color:${rsSafeColor(r.textColor,'#ffffff')}`,
+  ];
+  if(shape !== 'none' && Number(r.borderWidth)) css.push(`border:${Number(r.borderWidth)}px solid ${rsSafeColor(r.borderColor,'#3a315e')}`);
+  if(shape === 'none') css.push('text-shadow:0 1px 3px rgba(0,0,0,.85)');
+  if(shape !== 'none' && r.glow) css.push(`box-shadow:0 0 ${Number(r.glowSize)||14}px ${rsSafeColor(r.glowColor, rsSafeColor(r.borderColor,'#ffc83d'))}`);
+  if(r.radius >= 0 && ['rounded','speech','square'].includes(shape)) css.push(`border-radius:${r.radius}px`);
+  if(shape === 'pill') css.push(`border-radius:${Math.round(size*1.7)}px`);
+  if(shape === 'speech') css.push(`--tailclr:${bg}`);
+  const cls = ['rs-sample', 'shape-'+shape];
+  if(shape === 'speech') cls.push('tail-'+(r.tail||'bottom-left'));
+  if(rsPart === 'bubble') cls.push('rs-on');
+
+  const hit = (part, extra) => `rs-hit${rsPart===part?' rs-on':''}${extra?' '+extra:''}`;
+  let icon;
+  if(r.badge && r.badgeImage) icon = `<span class="${hit('icon')}" data-part="icon" title="Change the icon"><img class="rs-badge-img" src="${esc(r.badgeImage)}" alt=""></span>`;
+  else if(r.badge && r.badgeIcon) icon = `<span class="${hit('icon')}" data-part="icon" title="Change the icon">${esc(r.badgeIcon)}</span>`;
+  else icon = `<span class="${hit('icon','rs-ghost')}" data-part="icon" title="Add a role icon">+ icon</span>`;
+
+  const uColor = r.usernameColor === 'auto' ? RS_AUTO_COLOR : rsSafeColor(r.usernameColor,'#ffffff');
+  const nameCss = [
+    `color:${uColor}`,
+    `font-family:'${rsFont(nameFont)}',sans-serif`,
+    `font-weight:${r.nameWeight||800}`,
+    `font-style:${r.nameItalic?'italic':'normal'}`,
+    r.nameSize > 0 ? `font-size:${r.nameSize}px` : '',
+    r.nameTransform && r.nameTransform !== 'none' ? `text-transform:${r.nameTransform}` : '',
+    strokeCss(r.nameStroke, r.nameStrokeColor),
+  ].filter(Boolean).join(';');
+  const msgCss = [
+    r.msgTransform && r.msgTransform !== 'none' ? `text-transform:${r.msgTransform}` : '',
+    strokeCss(r.msgStroke, r.msgStrokeColor),
+  ].filter(Boolean).join(';');
+
+  return `<div class="${cls.join(' ')}" data-part="bubble" title="Click the bubble, the name, the message or the icon" style="${css.join(';')}">`
+    + icon
+    + `<span class="${hit('name')}" data-part="name" title="Change the name" style="${nameCss}">${esc(rsSampleName())}</span>`
+    + `<span class="rs-colon">:</span>`
+    + `<span class="${hit('message')}" data-part="message" title="Change the message" style="${msgCss}">${RS_SAMPLE_TEXT}</span>`
+    + `</div>`;
+}
+// Only redrawn when something changed. A field losing focus fires "change"
+// with nothing new, and redrawing then would swap out the part being clicked.
+function refreshSample(){
+  const w = $('rsSampleWrap'); if(!w) return;
+  const html = sampleHtml(activeStyle());
+  if(w.dataset.html === html) return;
+  w.dataset.html = html;
+  w.innerHTML = html;
+}
+
+const FONT_HINT = '<div class="hint">Type to search the font list, or type the name of any font installed on this PC.</div>';
+function opacityInput(r){
+  const v = r.bgOpacity == null ? .85 : r.bgOpacity;
+  return `<span class="row" style="gap:8px;align-items:center"><input type="range" id="rfBgOpacity" min="0" max="1" step="0.05" value="${v}" style="flex:1"><span id="rfBgOpacityVal" style="min-width:38px;text-align:right">${Math.round(v*100)}%</span></span>`;
+}
+function bubbleFieldsHtml(r){
+  return grid(2, `
+    ${field('Background', colorInput('rfBgColor', r.bgColor))}
+    ${field('Background strength', opacityInput(r))}
+    ${field('Border colour', colorInput('rfBorderColor', r.borderColor))}
+    ${field('Border width (px)', numInput('rfBorderWidth', r.borderWidth||0, 0, 8, 1))}
+    ${field('Shape', selectInput('rfShape', SHAPES.map(s=>({v:s,l:SHAPE_LABELS[s]})), r.shape))}
+    ${r.shape==='speech' ? field('Tail position', selectInput('rfTail', TAILS.map(t=>({v:t,l:TAIL_LABELS[t]})), r.tail||'bottom-left')) : ''}
+    ${['rounded','speech','square'].includes(r.shape) ? field('Corners (px, blank = default)', `<input type="number" id="rfRadius" value="${r.radius>=0?r.radius:''}" min="0" max="60" step="1" placeholder="default" style="width:100%">`) : ''}
+  `) + `<div class="row mt" style="gap:14px;flex-wrap:wrap;align-items:end">
+    ${checkInput('rfGlow', r.glow, 'Glow')}
+    ${field('Glow colour', colorInput('rfGlowColor', r.glowColor))}
+    ${field('Glow size', numInput('rfGlowSize', r.glowSize, 0, 40, 1))}
+  </div>`;
+}
+function nameFieldsHtml(r){
+  return grid(2, `
+    <div>${checkInput('rfUserAuto', r.usernameColor==='auto', "Viewer's Twitch colour")}</div>
+    ${field('Colour', colorInput('rfUserColor', r.usernameColor==='auto'?'#ffc83d':r.usernameColor))}
+    ${field('Font', fontInput('rfNameFont', r.nameFont, 'Same as message'))}
+    ${field('Size (px, 0 = same as message)', numInput('rfNameSize', r.nameSize||0, 0, 72, 1))}
+    ${field('Weight', selectInput('rfNameWeight', FONT_WEIGHTS, r.nameWeight||800))}
+    ${field('Letter case', selectInput('rfNameCase', TRANSFORMS, r.nameTransform||'none'))}
+    ${field('Outline colour', colorInput('rfNameStrokeColor', r.nameStrokeColor||'#000000'))}
+    ${field('Outline (px, 0 = off)', numInput('rfNameStroke', Number(r.nameStroke)||0, 0, 8, 1))}
+    <div>${checkInput('rfNameItalic', r.nameItalic, 'Italic')}</div>
+  `) + FONT_HINT;
+}
+function messageFieldsHtml(r){
+  return grid(2, `
+    ${field('Colour', colorInput('rfTextColor', r.textColor))}
+    ${field('Font', fontInput('rfFont', r.font, 'Segoe UI'))}
+    ${field('Size (px)', numInput('rfFontSize', r.fontSize, 8, 72, 1))}
+    ${field('Weight', selectInput('rfFontWeight', FONT_WEIGHTS, r.fontWeight))}
+    ${field('Letter case', selectInput('rfMsgCase', TRANSFORMS, r.msgTransform||'none'))}
+    <div>${checkInput('rfItalic', r.italic, 'Italic')}</div>
+    ${field('Outline colour', colorInput('rfMsgStrokeColor', r.msgStrokeColor||'#000000'))}
+    ${field('Outline (px, 0 = off)', numInput('rfMsgStroke', Number(r.msgStroke)||0, 0, 8, 1))}
+  `) + FONT_HINT;
+}
+function iconFieldsHtml(r){
+  return `${checkInput('rfBadge', r.badge, 'Show a role icon')}
+  <div class="row mt" style="gap:14px;flex-wrap:wrap;align-items:end">
+    ${field('Icon (emoji or text)', `<input type="text" id="rfBadgeIcon" value="${esc(r.badgeIcon||'')}" style="width:80px">`)}
+    ${field('Or an image', `<span class="row" style="gap:6px;align-items:center">
+      ${r.badgeImage?`<img src="${esc(r.badgeImage)}" style="height:24px;width:24px;object-fit:contain;border-radius:4px;background:rgba(255,255,255,.08)">`:''}
+      <button class="btn-sm btn-ghost" id="rfBadgeImgPick">${r.badgeImage?'Change…':'Pick image…'}</button>
+      ${r.badgeImage?`<button class="btn-sm btn-ghost" id="rfBadgeImgClear" title="Remove the image">✕</button>`:''}
+    </span>`)}
+  </div>
+  <div class="hint">An image wins over text. Best: square PNG with a see-through background, <b>64×64 to 128×128 px, under 100&nbsp;KB</b> (300&nbsp;KB max).</div>`;
+}
+const PART_FIELDS = { bubble:bubbleFieldsHtml, name:nameFieldsHtml, message:messageFieldsHtml, icon:iconFieldsHtml };
+
 function roleSectionHtml(){
   if(isViewerKey(activeRole) && !cfg.viewers[activeRole.slice(2)]) activeRole = 'everyone';
   const r = activeStyle();
   const isV = isViewerKey(activeRole);
+  const linked = !isV && activeRole !== 'everyone' && !!r.sameAsEveryone;
   const viewers = Object.keys(cfg.viewers||{}).sort();
+  const chip = (key, label, extra) => `<button type="button" class="btn-sm chRoleBtn ${key===activeRole?'btn-gold':'btn-ghost'}" data-role="${esc(key)}" aria-pressed="${key===activeRole}"${extra||''}>${label}</button>`;
+
+  let body;
+  if(linked){
+    body = `<div class="rs-stage transparency-grid rs-locked"><div id="rsSampleWrap" class="rs-sample-wrap">${sampleHtml(r)}</div></div>
+      <div class="hint">This role looks the same as Everyone and changes with it. Untick <b>Same as Everyone</b> to style it on its own.</div>`;
+  } else if(rsListMode){
+    body = `<div class="rs-stage transparency-grid rs-locked"><div id="rsSampleWrap" class="rs-sample-wrap">${sampleHtml(r)}</div></div>
+      ${subHead('Bubble')}${bubbleFieldsHtml(r)}
+      ${subHead('Name')}${nameFieldsHtml(r)}
+      ${subHead('Message')}${messageFieldsHtml(r)}
+      ${subHead('Icon')}${iconFieldsHtml(r)}`;
+  } else {
+    body = `<div class="hint" style="margin:0 0 8px">Click the part of the message you want to change.</div>
+      <div class="rs-parts" role="group" aria-label="Part to change">
+        ${Object.keys(RS_PART).map(p=>`<button type="button" class="rs-part${rsPart===p?' on':''}" data-rspart="${p}" aria-pressed="${rsPart===p}">${RS_PART[p]}</button>`).join('')}
+      </div>
+      <div class="rs-stage transparency-grid">
+        <div id="rsSampleWrap" class="rs-sample-wrap">${sampleHtml(r)}</div>
+        ${rsPart ? `<div class="rs-pop" id="rsPop">
+          <div class="rs-pop-head"><b>${RS_PART[rsPart]}</b><button type="button" class="rs-x" id="rsPopClose" aria-label="Close">✕</button></div>
+          ${PART_FIELDS[rsPart](r)}
+        </div>` : ''}
+      </div>`;
+  }
+
+  const copyTargets = ROLE_KEYS.filter(k => k !== activeRole);
   return `
   <div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:8px">
-    ${ROLE_KEYS.map(k=>`<button class="btn-sm chRoleBtn ${k===activeRole?'btn-gold':'btn-ghost'}" data-role="${k}">${ROLE_LABELS[k]}</button>`).join('')}
-  </div>
-  <div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:12px">
-    ${viewers.map(v=>`<button class="btn-sm chRoleBtn ${('v:'+v)===activeRole?'btn-gold':'btn-ghost'}" data-role="v:${esc(v)}">@${esc(v)}</button>`).join('')}
-    <button class="btn-sm btn-ghost" id="rfAddViewer">+ Style for one viewer…</button>
+    ${ROLE_KEYS.map(k=>chip(k, RS_CHIP[k])).join('')}
+    ${viewers.map(v=>chip('v:'+v, '@'+esc(v))).join('')}
+    <button type="button" class="btn-sm btn-ghost rs-add" id="rfAddViewer">+ One viewer</button>
   </div>
   ${isV ? `<div class="row" style="gap:8px;align-items:center;margin-bottom:10px">
     <span class="hint" style="margin:0;flex:1">Every message from <b>@${esc(activeRole.slice(2))}</b> uses this style, whatever their role.</span>
-    <button class="btn-sm btn-ghost" id="rfDelViewer">Remove</button>
+    <button type="button" class="btn-sm btn-ghost" id="rfDelViewer">Remove</button>
   </div>` : ''}
-  ${grid(2, `
-    <div>${checkInput('rfUserAuto', r.usernameColor==='auto', "Use viewer's Twitch name colour")}</div>
-    ${field('Name colour (if not auto)', colorInput('rfUserColor', r.usernameColor==='auto'?'#ffc83d':r.usernameColor))}
-    ${field('Message text colour', colorInput('rfTextColor', r.textColor))}
-    ${field('Bubble background', colorInput('rfBgColor', r.bgColor))}
-    ${field('Background opacity', numInput('rfBgOpacity', r.bgOpacity, 0, 1, .05))}
-    ${field('Border colour', colorInput('rfBorderColor', r.borderColor))}
-    ${field('Border width (px)', numInput('rfBorderWidth', r.borderWidth, 0, 8, 1))}
-    ${field('Shape', selectInput('rfShape', SHAPES.map(s=>({v:s,l:SHAPE_LABELS[s]})), r.shape))}
-    ${r.shape==='speech' ? field('Tail position', selectInput('rfTail', TAILS.map(t=>({v:t,l:TAIL_LABELS[t]})), r.tail||'bottom-left')) : ''}
-    ${['rounded','speech','square'].includes(r.shape) ? field('Corner roundness (px, blank = default)', `<input type="number" id="rfRadius" value="${r.radius>=0?r.radius:''}" min="0" max="60" step="1" placeholder="default" style="width:100%">`) : ''}
-  `)}
-  ${subHead('Name')}
-  ${grid(3, `
-    ${field('Font', fontInput('rfNameFont', r.nameFont, 'Same as message'))}
-    ${field('Size (px, 0 = same as message)', numInput('rfNameSize', r.nameSize||0, 0, 72, 1))}
-    ${field('Weight', selectInput('rfNameWeight', FONT_WEIGHTS, r.nameWeight||800))}
-    <div>${checkInput('rfNameItalic', r.nameItalic, 'Italic')}</div>
-    ${field('Letter case', selectInput('rfNameCase', TRANSFORMS, r.nameTransform||'none'))}
-  `)}
-  ${subHead('Message')}
-  ${grid(3, `
-    ${field('Font', fontInput('rfFont', r.font, 'Segoe UI'))}
-    ${field('Size (px)', numInput('rfFontSize', r.fontSize, 8, 72, 1))}
-    ${field('Weight', selectInput('rfFontWeight', FONT_WEIGHTS, r.fontWeight))}
-    <div>${checkInput('rfItalic', r.italic, 'Italic')}</div>
-    ${field('Letter case', selectInput('rfMsgCase', TRANSFORMS, r.msgTransform||'none'))}
-  `)}
-  <div class="hint">Type to search the font list, or type the name of any font installed on this PC.</div>
-  <div class="row mt" style="gap:14px;flex-wrap:wrap;align-items:end">
-    ${checkInput('rfGlow', r.glow, 'Glow')}
-    ${field('Glow colour', colorInput('rfGlowColor', r.glowColor))}
-    ${field('Glow size', numInput('rfGlowSize', r.glowSize, 0, 40, 1))}
+  ${!isV && activeRole !== 'everyone' ? `<div style="margin-bottom:8px">${checkInput('rsSameAs', linked, 'Same as Everyone')}</div>` : ''}
+  ${body}
+  <div class="row mt" style="gap:8px;flex-wrap:wrap;align-items:center">
+    <button type="button" class="btn-sm btn-ghost" id="rsCopyBtn"${linked?' disabled':''}>Copy to other roles…</button>
+    <button type="button" class="btn-sm btn-ghost" id="rsSendTest" title="Shows a message from this role in the live preview only, never in OBS">Send to preview</button>
+    <span style="flex:1"></span>
+    ${linked ? '' : `<span class="link" id="rsModeToggle" role="button" tabindex="0">${rsListMode ? 'Click-to-edit instead' : 'Show every setting as a list'}</span>`}
   </div>
-  <div class="row mt" style="gap:14px;flex-wrap:wrap;align-items:end">
-    ${checkInput('rfBadge', r.badge, 'Show SPARK role icon')}
-    ${field('Icon (emoji or text)', `<input type="text" id="rfBadgeIcon" value="${esc(r.badgeIcon||'')}" style="width:70px">`)}
-    ${field('Custom image (overrides text)', `<span class="row" style="gap:6px;align-items:center">
-      ${r.badgeImage?`<img src="${esc(r.badgeImage)}" style="height:24px;width:24px;object-fit:contain;border-radius:4px;background:rgba(255,255,255,.08)">`:''}
-      <button class="btn-sm btn-ghost" id="rfBadgeImgPick">${r.badgeImage?'Change…':'Pick image…'}</button>
-      ${r.badgeImage?`<button class="btn-sm btn-ghost" id="rfBadgeImgClear" title="Remove custom image">✕</button>`:''}
-    </span>`)}
-  </div>
-  <div class="hint">Icon image: square PNG with transparency works best: <b>64×64 to 128×128 px, under 100&nbsp;KB</b> (hard cap 300&nbsp;KB). It renders at chat-text height (~18&nbsp;px), so bigger files just waste space.</div>`;
+  ${rsCopyOpen && !linked ? `<div class="rs-copy" id="rsCopyPanel">
+    <div class="hint" style="margin:0 0 6px">Copy this style to:</div>
+    <div class="row" style="flex-wrap:wrap;gap:4px 14px">
+      ${copyTargets.map(k=>`<label class="checkrow" style="margin:2px 0"><input type="checkbox" data-copyto="${k}"> ${RS_CHIP[k]}</label>`).join('')}
+    </div>
+    <div class="row mt" style="gap:8px">
+      <button type="button" class="btn-sm" id="rsCopyGo">Copy</button>
+      <button type="button" class="btn-sm btn-ghost" id="rsCopyCancel">Cancel</button>
+    </div>
+  </div>` : ''}`;
 }
 function rebuildRoleSection(){
   const el = $('chRoleSection'); if(!el) return;
   el.innerHTML = roleSectionHtml();
   wireRoleSection();
 }
+
+// Puts one message from the role being edited into the live preview. It goes
+// to the preview page only (postMessage to its frame), so OBS never shows it.
+function sendTestToPreview(){
+  pushNow();
+  const f = chatStage && chatStage.el && chatStage.el.querySelector('iframe');
+  if(!f || !f.contentWindow){ toast('The live preview is not showing yet. Scroll it into view and try again.', 'warn'); return; }
+  const k = activeRole;
+  const isV = isViewerKey(k);
+  const ev = {
+    display: rsSampleName(),
+    username: isV ? k.slice(2) : 'sparktest' + k,
+    message: RS_SAMPLE_TEXT,
+    color: RS_AUTO_COLOR,
+    is_follower: k === 'follower', is_sub: k === 'subscriber', is_vip: k === 'vip',
+    is_mod: k === 'moderator', is_broadcaster: k === 'broadcaster',
+    msg_id: 'test-' + Date.now(),
+  };
+  // Long enough for the overlay to receive the style that was just saved.
+  setTimeout(()=>{ try{ f.contentWindow.postMessage({ type:'spark-chat-test', ev }, '*'); }catch(e){} }, 450);
+}
+
 function wireRoleSection(){
   const r = activeStyle();
   const isV = isViewerKey(activeRole);
   // A viewer's own style is not part of any preset, so editing it leaves the preset picker alone.
   const st = { style: !isV };
   document.querySelectorAll('.chRoleBtn').forEach(btn=>{
-    btn.addEventListener('click', ()=>{ activeRole = btn.dataset.role; rebuildRoleSection(); });
+    btn.addEventListener('click', ()=>{ activeRole = btn.dataset.role; rsCopyOpen = false; rebuildRoleSection(); });
   });
   on('rfAddViewer', 'click', async ()=>{
     const raw = ((await uiPrompt('Twitch username to give their own style:'))||'').trim().replace(/^@/,'').toLowerCase();
@@ -545,6 +759,7 @@ function wireRoleSection(){
     if(!/^[a-z0-9_]{2,25}$/.test(raw)){ uiAlert('That does not look like a Twitch username. Use letters, numbers and underscores only.'); return; }
     if(!cfg.viewers) cfg.viewers = {};
     if(!cfg.viewers[raw]) cfg.viewers[raw] = viewerStyleFrom(cfg);
+    delete cfg.viewers[raw].sameAsEveryone;
     activeRole = 'v:' + raw;
     persist(); rebuildRoleSection();
   });
@@ -556,6 +771,61 @@ function wireRoleSection(){
     persist(); rebuildRoleSection();
     undoToast(`Removed the style for @${login}.`, { onUndo: ()=>{ cfg.viewers[login] = saved; activeRole = 'v:'+login; persist(); rebuildRoleSection(); } });
   });
+
+  on('rsSameAs', 'change', e=>{
+    if(e.target.checked) cfg.roles[activeRole] = { ...rsClone(cfg.roles.everyone), sameAsEveryone:true };
+    else delete cfg.roles[activeRole].sameAsEveryone;
+    rsCopyOpen = false;
+    markCustom(); persist(); rebuildRoleSection();
+  });
+
+  // Picking a part: the buttons above the sample, or the sample itself.
+  const pickPart = p => { rsPart = (rsPart === p) ? '' : p; rebuildRoleSection(); };
+  document.querySelectorAll('[data-rspart]').forEach(b => b.addEventListener('click', ()=>pickPart(b.dataset.rspart)));
+  const wrap = $('rsSampleWrap');
+  if(wrap && !rsListMode && !(r.sameAsEveryone && !isV && activeRole !== 'everyone')){
+    wrap.addEventListener('click', e=>{
+      const hitEl = e.target.closest('[data-part]');
+      if(hitEl) pickPart(hitEl.dataset.part);
+    });
+  }
+  on('rsPopClose', 'click', ()=>{ rsPart = ''; rebuildRoleSection(); });
+
+  // Every edit redraws the sample straight away. These run after the field's
+  // own handler (bind), so the sample shows the value just saved.
+  // The section element itself is kept across rebuilds, so these are added once.
+  const host = $('chRoleSection');
+  if(host && !host.dataset.rsWired){
+    host.dataset.rsWired = '1';
+    const redraw = e => { if(e.target.closest('#rsPop') || (rsListMode && e.target.id && e.target.id.startsWith('rf'))) refreshSample(); };
+    host.addEventListener('input', redraw);
+    host.addEventListener('change', redraw);
+  }
+  on('rfBgOpacity', 'input', e=>{ const o = $('rfBgOpacityVal'); if(o) o.textContent = Math.round(parseFloat(e.target.value)*100) + '%'; });
+
+  on('rsModeToggle', 'click', ()=>{
+    rsListMode = !rsListMode;
+    try{ localStorage.setItem(RS_LIST_KEY, rsListMode ? '1' : '0'); }catch(e){}
+    rebuildRoleSection();
+  });
+  on('rsModeToggle', 'keydown', e=>{ if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); e.target.click(); } });
+
+  on('rsCopyBtn', 'click', ()=>{ rsCopyOpen = !rsCopyOpen; rebuildRoleSection(); });
+  on('rsCopyCancel', 'click', ()=>{ rsCopyOpen = false; rebuildRoleSection(); });
+  on('rsCopyGo', 'click', ()=>{
+    const targets = Array.from(document.querySelectorAll('[data-copyto]:checked')).map(c => c.dataset.copyto);
+    if(!targets.length){ toast('Tick at least one role to copy to.', 'warn'); return; }
+    const before = {};
+    targets.forEach(k=>{ before[k] = rsClone(cfg.roles[k]); });
+    const src = rsClone(activeStyle());
+    delete src.sameAsEveryone;
+    targets.forEach(k=>{ cfg.roles[k] = rsClone(src); });
+    rsCopyOpen = false;
+    markCustom(); persist(); rebuildRoleSection();
+    undoToast(`Copied to ${targets.map(k=>RS_CHIP[k]).join(', ')}.`, { onUndo: ()=>{ targets.forEach(k=>{ cfg.roles[k] = before[k]; }); markCustom(); persist(); rebuildRoleSection(); } });
+  });
+  on('rsSendTest', 'click', sendTestToPreview);
+
   const userColorInput = $('rfUserColor');
   if(userColorInput) userColorInput.disabled = r.usernameColor==='auto';
   on('rfUserAuto','change', e=>{
@@ -584,11 +854,15 @@ function wireRoleSection(){
   bind('rfNameWeight', r, 'nameWeight', 'int', st);
   bind('rfNameItalic', r, 'nameItalic', 'check', st);
   bind('rfNameCase', r, 'nameTransform', 'select', st);
+  bind('rfNameStrokeColor', r, 'nameStrokeColor', 'color', st);
+  bind('rfNameStroke', r, 'nameStroke', 'int', st);
   bind('rfFont', r, 'font', 'font', st);
   bind('rfFontSize', r, 'fontSize', 'int', st);
   bind('rfFontWeight', r, 'fontWeight', 'int', st);
   bind('rfItalic', r, 'italic', 'check', st);
   bind('rfMsgCase', r, 'msgTransform', 'select', st);
+  bind('rfMsgStrokeColor', r, 'msgStrokeColor', 'color', st);
+  bind('rfMsgStroke', r, 'msgStroke', 'int', st);
   bind('rfGlow', r, 'glow', 'check', st);
   bind('rfGlowColor', r, 'glowColor', 'color', st);
   bind('rfGlowSize', r, 'glowSize', 'int', st);
@@ -617,70 +891,175 @@ function wireRoleSection(){
 }
 
 // ── Follow / Sub alerts ─────────────────────────────────────────────────────
-function alertCardHtml(kind, prefix){
-  const a = cfg.alerts[kind];
-  return `<div class="card" id="${prefix}Card">
-    <h2>${kind==='follow'?'Follow Alert':'Subscription Alert'}</h2>
-    ${checkInput(prefix+'En', a.enabled!==false, 'Enabled, shows inline in the chat feed')}
-    <label class="mt">Message template</label>
-    <input type="text" id="${prefix}Text" value="${esc(a.text||'')}">
-    <div class="hint">Use {name} for the viewer's display name.</div>
-    <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:8px;margin-top:10px">
-      ${field('Icon', `<input type="text" id="${prefix}Icon" value="${esc(a.icon||'')}" style="width:60px">`)}
-      ${field('Background', colorInput(prefix+'Bg', a.bgColor))}
-      ${field('Text colour', colorInput(prefix+'Txt', a.textColor))}
-      ${field('Shape', selectInput(prefix+'Shape', SHAPES.filter(s=>s!=='none').map(s=>({v:s,l:SHAPE_LABELS[s]})), a.shape))}
-    </div>
-    <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:8px;margin-top:10px">
-      ${field('Font', fontInput(prefix+'Font', a.font, 'Segoe UI'))}
-      ${field('Font size', numInput(prefix+'Fs', a.fontSize, 10, 32, 1))}
-      ${field('Font weight', selectInput(prefix+'Fw', FONT_WEIGHTS, a.fontWeight))}
-      ${field('Duration (sec)', numInput(prefix+'Dur', a.duration, 1, 60, 1))}
-    </div>
-    <div class="row mt" style="gap:14px;flex-wrap:wrap;align-items:center">
-      ${checkInput(prefix+'Glow', a.glow, 'Glow')}
-      ${field('Glow colour', colorInput(prefix+'GlowColor', a.glowColor))}
-      ${field('Glow size', numInput(prefix+'GlowSize', a.glowSize, 0, 40, 1))}
-    </div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">
-      ${field('Entry animation', selectInput(prefix+'Anim', ANIMS.map(x=>({v:x,l:ANIM_LABELS[x]})), a.animIn))}
-      ${DIRECTIONAL_ANIMS.includes(a.animIn) ? field('Entry direction', selectInput(prefix+'Dir', animDirOptions(a.animIn), a.animInDir)) : ''}
-    </div>
-    <div class="row mt"><button class="btn-sm" id="${prefix}PickSfx">SFX…</button><span id="${prefix}SfxName" class="hint">${a.sound?a.sound.split(/[\\/]/).pop():'No file'}</span><button class="btn-sm btn-ghost" id="${prefix}ClearSfx">Clear</button></div>
+// Edited the same way as Role & Viewer Styles: pick Follow or Sub, then click
+// the part of the sample alert to change (bubble, text or icon). Timing and
+// sound have their own button. The sample redraws on every change.
+const AF_KINDS = { follow:'Follow', sub:'Sub' };
+const AF_PART = { bubble:'Bubble', text:'Text', icon:'Icon', timing:'Timing & sound' };
+// The look settings "Copy the look to…" copies; wording, icon and sound stay.
+const AF_LOOK_KEYS = ['bgColor','textColor','glow','glowColor','glowSize','font','fontSize','fontWeight','shape','duration','animIn','animInDir'];
+let afKind = 'follow';
+let afPart = '';
+
+function alertSampleHtml(a){
+  const shape = a.shape || 'pill';
+  const size = Number(a.fontSize) || 16;
+  rsLoadFont(a.font, a.fontWeight, false);
+  const bg = rsSafeColor(a.bgColor, '#2a1750');
+  const css = [
+    `background:${shape==='none' ? 'transparent' : bg}`,
+    `padding:${shape==='none' ? '2px 4px' : shape==='hex' ? '8px 26px' : '8px 16px'}`,
+    `font-family:'${rsFont(a.font||'Segoe UI')}',sans-serif`,
+    `font-size:${size}px`,
+    `font-weight:${Number(a.fontWeight)||800}`,
+    `color:${rsSafeColor(a.textColor,'#ffffff')}`,
+  ];
+  if(shape !== 'none' && a.glow) css.push(`box-shadow:0 0 ${Number(a.glowSize)||18}px ${rsSafeColor(a.glowColor, bg)}`);
+  if(shape === 'none') css.push('text-shadow:0 1px 3px rgba(0,0,0,.85)');
+  if(shape === 'pill') css.push(`border-radius:${Math.round(size*1.7)}px`);
+  if(shape === 'speech') css.push(`--tailclr:${bg}`);
+  const cls = ['rs-sample', 'shape-'+shape];
+  if(shape === 'speech') cls.push('tail-bottom-left');
+  if(afPart === 'bubble') cls.push('rs-on');
+  const hit = (part, extra) => `rs-hit${afPart===part?' rs-on':''}${extra?' '+extra:''}`;
+  const icon = a.icon
+    ? `<span class="${hit('icon')}" data-part="icon" title="Change the icon">${esc(a.icon)}</span>`
+    : `<span class="${hit('icon','rs-ghost')}" data-part="icon" title="Add an icon">+ icon</span>`;
+  const text = (a.text || '{name}').replace('{name}', 'TestViewer');
+  return `<div class="${cls.join(' ')}" data-part="bubble" title="Click the bubble, the text or the icon" style="${css.join(';')}">`
+    + icon + `<span class="${hit('text')}" data-part="text" title="Change the text">${esc(text)}</span></div>`;
+}
+function refreshAlertSample(){
+  const w = $('afSampleWrap'); if(!w) return;
+  const html = alertSampleHtml(cfg.alerts[afKind]);
+  if(w.dataset.html === html) return;
+  w.dataset.html = html;
+  w.innerHTML = html;
+}
+
+function alertShapeOptions(a){
+  return SHAPES.filter(s => s !== 'none' || a.shape === 'none').map(s=>({v:s,l:SHAPE_LABELS[s]}));
+}
+function alertPartHtml(part, a){
+  const p = 'af';
+  if(part === 'bubble') return grid(2, `
+      ${field('Background', colorInput(p+'Bg', a.bgColor))}
+      ${field('Shape', selectInput(p+'Shape', alertShapeOptions(a), a.shape))}
+    `) + `<div class="row mt" style="gap:14px;flex-wrap:wrap;align-items:end">
+      ${checkInput(p+'Glow', a.glow, 'Glow')}
+      ${field('Glow colour', colorInput(p+'GlowColor', a.glowColor))}
+      ${field('Glow size', numInput(p+'GlowSize', a.glowSize, 0, 40, 1))}
+    </div>`;
+  if(part === 'text') return `<label>Wording</label>
+      <input type="text" id="${p}Text" value="${esc(a.text||'')}">
+      <div class="hint">Use {name} for the viewer's name.</div>
+      ${grid(2, `
+        ${field('Colour', colorInput(p+'Txt', a.textColor))}
+        ${field('Font', fontInput(p+'Font', a.font, 'Segoe UI'))}
+        ${field('Size (px)', numInput(p+'Fs', a.fontSize, 10, 32, 1))}
+        ${field('Weight', selectInput(p+'Fw', FONT_WEIGHTS, a.fontWeight))}
+      `)}${FONT_HINT}`;
+  if(part === 'icon') return `${field('Icon (emoji or text, blank = none)', `<input type="text" id="${p}Icon" value="${esc(a.icon||'')}" style="width:90px">`)}`;
+  return grid(2, `
+      ${field('Entry animation', selectInput(p+'Anim', ANIMS.map(x=>({v:x,l:ANIM_LABELS[x]})), a.animIn))}
+      ${DIRECTIONAL_ANIMS.includes(a.animIn) ? field('Entry direction', selectInput(p+'Dir', animDirOptions(a.animIn), a.animInDir)) : '<div></div>'}
+      ${field('Seconds on screen', numInput(p+'Dur', a.duration, 1, 60, 1))}
+    `) + `<div class="row mt" style="gap:8px;align-items:center"><button type="button" class="btn-sm" id="${p}PickSfx">Sound…</button><span id="${p}SfxName" class="hint" style="margin:0">${a.sound?esc(a.sound.split(/[\\/]/).pop()):'No sound'}</span>${a.sound?`<button type="button" class="btn-sm btn-ghost" id="${p}ClearSfx">Clear</button>`:''}</div>`;
+}
+
+function alertSectionHtml(){
+  const a = cfg.alerts[afKind];
+  const other = afKind === 'follow' ? 'sub' : 'follow';
+  return `
+  <div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:8px">
+    ${Object.keys(AF_KINDS).map(k=>`<button type="button" class="btn-sm afKindBtn ${k===afKind?'btn-gold':'btn-ghost'}" data-afkind="${k}" aria-pressed="${k===afKind}">${AF_KINDS[k]}</button>`).join('')}
+  </div>
+  ${checkInput('afEn', a.enabled!==false, `Show ${afKind==='follow'?'follows':'subs'} in the chat feed`)}
+  <div class="hint" style="margin:8px 0">Click the part of the alert you want to change.</div>
+  <div class="rs-parts" role="group" aria-label="Part to change">
+    ${Object.keys(AF_PART).map(p=>`<button type="button" class="rs-part${afPart===p?' on':''}" data-afpart="${p}" aria-pressed="${afPart===p}">${AF_PART[p]}</button>`).join('')}
+  </div>
+  <div class="rs-stage transparency-grid">
+    <div id="afSampleWrap" class="rs-sample-wrap">${alertSampleHtml(a)}</div>
+    ${afPart ? `<div class="rs-pop" id="afPop">
+      <div class="rs-pop-head"><b>${AF_PART[afPart]}</b><button type="button" class="rs-x" id="afPopClose" aria-label="Close">✕</button></div>
+      ${alertPartHtml(afPart, a)}
+    </div>` : ''}
+  </div>
+  <div class="row mt" style="gap:8px;flex-wrap:wrap">
+    <button type="button" class="btn-sm btn-ghost" id="afCopyLook" title="Colours, shape, glow, font, animation and time on screen. Wording, icon and sound stay as they are.">Copy the look to the ${AF_KINDS[other]} alert</button>
+    <button type="button" class="btn-sm btn-ghost" id="afSendTest" title="Shows this alert in the live preview only, never in OBS">Send to preview</button>
   </div>`;
 }
-function rebuildAlertCard(kind, prefix){
-  const card = $(prefix+'Card'); if(!card) return;
-  card.outerHTML = alertCardHtml(kind, prefix);
-  wireAlertCard(kind, prefix);
+function rebuildAlertSection(){
+  const el = $('afSection'); if(!el) return;
+  el.innerHTML = alertSectionHtml();
+  wireAlertSection();
 }
-function wireAlertCard(kind, prefix){
-  const a = cfg.alerts[kind];
-  on(prefix+'En','change', e=>{ a.enabled=e.target.checked; markCustom(); persist(); });
-  on(prefix+'Text','input', e=>{ a.text=e.target.value; markCustom(); persist(); });
-  on(prefix+'Icon','input', e=>{ a.icon=e.target.value; markCustom(); persist(); });
-  on(prefix+'Bg','input', e=>{ a.bgColor=e.target.value; markCustom(); persist(); });
-  on(prefix+'Txt','input', e=>{ a.textColor=e.target.value; markCustom(); persist(); });
-  on(prefix+'Shape','change', e=>{ a.shape=e.target.value; markCustom(); persist(); });
-  on(prefix+'Font','change', e=>{ a.font=e.target.value.trim(); markCustom(); persist(); });
-  on(prefix+'Fs','input', e=>{ a.fontSize=parseInt(e.target.value)||16; markCustom(); persist(); });
-  on(prefix+'Fw','change', e=>{ a.fontWeight=parseInt(e.target.value)||800; markCustom(); persist(); });
-  on(prefix+'Dur','input', e=>{ a.duration=parseInt(e.target.value)||6; markCustom(); persist(); });
-  on(prefix+'Glow','change', e=>{ a.glow=e.target.checked; markCustom(); persist(); });
-  on(prefix+'GlowColor','input', e=>{ a.glowColor=e.target.value; markCustom(); persist(); });
-  on(prefix+'GlowSize','input', e=>{ a.glowSize=parseInt(e.target.value)||0; markCustom(); persist(); });
-  on(prefix+'Anim','change', e=>{
-    a.animIn=e.target.value;
+
+function wireAlertSection(){
+  const a = cfg.alerts[afKind];
+  const save = () => { markCustom(); persist(); };
+  document.querySelectorAll('.afKindBtn').forEach(b => b.addEventListener('click', ()=>{ afKind = b.dataset.afkind; rebuildAlertSection(); }));
+  on('afEn','change', e=>{ a.enabled = e.target.checked; save(); });
+
+  const pickPart = p => { afPart = (afPart === p) ? '' : p; rebuildAlertSection(); };
+  document.querySelectorAll('[data-afpart]').forEach(b => b.addEventListener('click', ()=>pickPart(b.dataset.afpart)));
+  $('afSampleWrap')?.addEventListener('click', e=>{
+    const hitEl = e.target.closest('[data-part]');
+    if(hitEl) pickPart(hitEl.dataset.part);
+  });
+  on('afPopClose','click', ()=>{ afPart = ''; rebuildAlertSection(); });
+
+  // The section element is kept across rebuilds, so this is added once.
+  const host = $('afSection');
+  if(host && !host.dataset.afWired){
+    host.dataset.afWired = '1';
+    const redraw = e => { if(e.target.closest('#afPop')) refreshAlertSample(); };
+    host.addEventListener('input', redraw);
+    host.addEventListener('change', redraw);
+  }
+
+  on('afText','input', e=>{ a.text = e.target.value; save(); });
+  on('afIcon','input', e=>{ a.icon = e.target.value; save(); });
+  on('afBg','input', e=>{ a.bgColor = e.target.value; save(); });
+  on('afTxt','input', e=>{ a.textColor = e.target.value; save(); });
+  on('afShape','change', e=>{ a.shape = e.target.value; save(); });
+  on('afFont','change', e=>{ a.font = e.target.value.trim(); save(); });
+  on('afFs','input', e=>{ a.fontSize = parseInt(e.target.value)||16; save(); });
+  on('afFw','change', e=>{ a.fontWeight = parseInt(e.target.value)||800; save(); });
+  on('afDur','input', e=>{ a.duration = parseInt(e.target.value)||6; save(); });
+  on('afGlow','change', e=>{ a.glow = e.target.checked; save(); });
+  on('afGlowColor','input', e=>{ a.glowColor = e.target.value; save(); });
+  on('afGlowSize','input', e=>{ a.glowSize = parseInt(e.target.value)||0; save(); });
+  on('afAnim','change', e=>{
+    a.animIn = e.target.value;
     const opts = animDirOptions(a.animIn).map(o=>o.v);
     if(DIRECTIONAL_ANIMS.includes(a.animIn) && !opts.includes(a.animInDir)) a.animInDir = opts[0];
-    markCustom(); persist(); rebuildAlertCard(kind, prefix);
+    save(); rebuildAlertSection();
   });
-  on(prefix+'Dir','change', e=>{ a.animInDir=e.target.value; markCustom(); persist(); });
-  on(prefix+'PickSfx','click', async()=>{
-    const f=await dialog.open({multiple:false,filters:[{name:'Audio',extensions:['mp3','wav','ogg','m4a']}]});
-    if(f){ a.sound=f; $(prefix+'SfxName').textContent=f.split(/[\\/]/).pop(); markCustom(); persist(); }
+  on('afDir','change', e=>{ a.animInDir = e.target.value; save(); });
+  on('afPickSfx','click', async()=>{
+    const f = await dialog.open({multiple:false,filters:[{name:'Audio',extensions:['mp3','wav','ogg','m4a']}]});
+    if(f){ a.sound = f; save(); rebuildAlertSection(); }
   });
-  on(prefix+'ClearSfx','click', ()=>{ a.sound=null; $(prefix+'SfxName').textContent='No file'; markCustom(); persist(); });
+  on('afClearSfx','click', ()=>{ a.sound = null; save(); rebuildAlertSection(); });
+
+  on('afCopyLook','click', ()=>{
+    const other = afKind === 'follow' ? 'sub' : 'follow';
+    const before = rsClone(cfg.alerts[other]);
+    AF_LOOK_KEYS.forEach(k=>{ if(a[k] !== undefined) cfg.alerts[other][k] = rsClone({ v:a[k] }).v; });
+    save();
+    undoToast(`Copied the look to the ${AF_KINDS[other]} alert.`, { onUndo: ()=>{ cfg.alerts[other] = before; save(); rebuildAlertSection(); } });
+  });
+  on('afSendTest','click', ()=>{
+    pushNow();
+    const f = chatStage && chatStage.el && chatStage.el.querySelector('iframe');
+    if(!f || !f.contentWindow){ toast('The live preview is not showing yet. Scroll it into view and try again.', 'warn'); return; }
+    if(a.enabled === false){ toast('This alert is switched off, so it will not show. Tick the box above to turn it on.', 'warn'); return; }
+    const kind = afKind;
+    setTimeout(()=>{ try{ f.contentWindow.postMessage({ type:'spark-chat-test-alert', kind, name:'TestViewer' }, '*'); }catch(e){} }, 450);
+  });
 }
 
 // ── Live chat log (in-app, verification + quick-ignore) ────────────────────
@@ -747,8 +1126,10 @@ function buildLeft(){
       <h2>Filters</h2>
       <div id="chFilterSection">${filterSectionHtml()}</div>
     </div>
-    ${alertCardHtml('follow','afFollow')}
-    ${alertCardHtml('sub','afSub')}
+    <div class="card">
+      <h2>Follow &amp; Sub Alerts</h2>
+      <div id="afSection">${alertSectionHtml()}</div>
+    </div>
     <div class="card" style="margin-bottom:60px">
       <h2>Live Chat <span class="tag" id="chLiveCount">0</span></h2>
       <div class="hint">Recent messages from Twitch chat. Click Ignore to add a username to the global ignore list (Settings tab).</div>
@@ -761,8 +1142,7 @@ function buildLeft(){
   wireEmoteSection();
   wireRoleSection();
   wireFilterSection();
-  wireAlertCard('follow','afFollow');
-  wireAlertCard('sub','afSub');
+  wireAlertSection();
   renderLiveLog();
   renderAssetStatus();
   renderOverlayBar('chOverlayMode','chOverlayUrl','chCopyUrl','chat',store.overlayUrls);

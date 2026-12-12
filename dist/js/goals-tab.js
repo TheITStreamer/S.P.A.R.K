@@ -105,15 +105,40 @@ function celebrate(bar){
 window.addEventListener('spark-goal', e=>{
   if(!toolEnabled('goals')) return;
   const d=e.detail;
-  // Simulated events leave saved totals alone unless asked to count.
-  if(d && d._test) return;
-  bars.forEach(bar=>{
-    if(!bar.active) return;
-    if(bar.source==='follower' && d.kind==='follow') addProgress(bar, d.amount||1);
-    if(bar.source==='sub'      && d.kind==='sub')    addProgress(bar, d.amount||1);
-    if(bar.source==='bits'     && d.kind==='bits')   addProgress(bar, d.amount||0);
-  });
+  const amountFor = bar => {
+    if(!bar.active) return 0;
+    if(bar.source==='follower' && d.kind==='follow') return d.amount||1;
+    if(bar.source==='sub'      && d.kind==='sub')    return d.amount||1;
+    if(bar.source==='bits'     && d.kind==='bits')   return d.amount||0;
+    return 0;
+  };
+  // Simulated events show on the overlay for a few seconds but leave saved
+  // totals alone, unless the Simulate menu is set to count them.
+  if(d && d._test){ previewProgress(amountFor); return; }
+  bars.forEach(bar=>{ const n = amountFor(bar); if(n) addProgress(bar, n); });
 });
+
+// Shows bars moved on the overlay without changing the saved totals, then
+// puts the real totals back after five seconds. A bar that would cross its
+// next milestone celebrates as it would for real.
+let previewTimer = null;
+function previewProgress(amountFor){
+  let any = false;
+  const shownBars = bars.map(b => {
+    const n = amountFor(b);
+    if(!n) return b;
+    any = true;
+    const current = (b.current||0) + n;
+    const ms = (b.milestones||[])[b.currentMilestone];
+    const crosses = !!(ms && current >= ms.target);
+    if(crosses && b.celebSound) playAudioFile(b.celebSound);
+    return { ...b, current, _celebrate:crosses, _emojis:b._emojis||DEFAULT_EMOJIS };
+  });
+  if(!any) return;
+  invoke('goals_overlay_update',{ goals: shownBars });
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(()=>pushOverlay(), 5000);
+}
 window.addEventListener('spark-chat', e=>{
   const d=e.detail;
   if(!d.is_mod&&!d.is_broadcaster) return;

@@ -1004,6 +1004,60 @@ body.side-collapsed #tabs #sideCollapse .chev{transform:rotate(90deg)}
 .ms-tag{position:absolute;left:0;top:0;transform:translateY(-100%);padding:1px 7px;border-radius:5px 5px 0 0;background:var(--gold);color:var(--on-gold);font-size:.66rem;font-weight:700;white-space:nowrap;pointer-events:none}
 .ms-size{position:absolute;right:-6px;bottom:-6px;width:14px;height:14px;border-radius:4px;background:var(--gold);border:2px solid var(--on-gold);cursor:nwse-resize}
 body.ms-dragging, body.ms-dragging *{cursor:grabbing !important}
+#msArea{overflow:hidden}
+#msScreen{overflow:visible;flex-shrink:0}
+.ms-box.off{border-color:#ffb347}
+.ms-tools{display:flex;flex-direction:column;gap:2px}
+.ms-row{display:flex;align-items:center;gap:6px;padding:2px 4px;border-radius:8px}
+.ms-row.sel{background:var(--shade2)}
+.ms-row input[type=checkbox]{margin:0;flex-shrink:0}
+.ms-name{flex:1;min-width:0;text-align:left;background:none;border:0;padding:6px 4px;color:var(--ink);font:inherit;font-size:.84rem;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ms-name:disabled{color:var(--muted);cursor:default}
+.ms-name:not(:disabled):hover{color:var(--gold)}
+.ms-home{padding:2px 8px;flex-shrink:0}
+.ms-drop{margin:-1px 0}
+/* ── Chat tab: Role & Viewer Styles (chat-tab.js) ── */
+.rs-parts{display:inline-flex;gap:4px;padding:4px;border-radius:12px;background:var(--shade2);margin-bottom:10px}
+.rs-part{font:inherit;font-size:.8rem;font-weight:700;padding:7px 14px;border-radius:9px;border:0;background:transparent;color:var(--ink);cursor:pointer}
+.rs-part:hover{color:var(--gold)}
+.rs-part.on{background:var(--gold);color:var(--on-gold)}
+.rs-stage{border-radius:14px;border:1px solid var(--glass-line);padding:34px 18px 22px;display:flex;flex-direction:column;align-items:center;gap:22px;min-height:120px}
+.rs-sample-wrap{display:flex;justify-content:center;max-width:100%}
+.rs-sample{display:inline-flex;align-items:baseline;flex-wrap:wrap;gap:.35em;max-width:100%;word-break:break-word;line-height:1.35;position:relative;cursor:pointer;border-radius:10px;outline:1px dashed transparent;outline-offset:6px}
+.rs-sample:hover{outline-color:rgba(255,255,255,.35)}
+.rs-sample.rs-on{outline:2px solid var(--gold)}
+.rs-sample.shape-pill{border-radius:24px}
+.rs-sample.shape-square{border-radius:3px}
+.rs-sample.shape-speech{border-radius:14px}
+.rs-sample.shape-hex{clip-path:polygon(3.5% 0,96.5% 0,100% 50%,96.5% 100%,3.5% 100%,0 50%)}
+.rs-sample[class*="tail-"]::after{content:'';position:absolute;width:0;height:0;border:8px solid transparent}
+.rs-sample.tail-bottom-left::after,.rs-sample.tail-bottom-center::after,.rs-sample.tail-bottom-right::after{bottom:-15px;border-top-color:var(--tailclr,transparent)}
+.rs-sample.tail-top-left::after,.rs-sample.tail-top-center::after,.rs-sample.tail-top-right::after{top:-15px;border-bottom-color:var(--tailclr,transparent)}
+.rs-sample.tail-bottom-left::after,.rs-sample.tail-top-left::after{left:14px}
+.rs-sample.tail-bottom-center::after,.rs-sample.tail-top-center::after{left:calc(50% - 8px)}
+.rs-sample.tail-bottom-right::after,.rs-sample.tail-top-right::after{right:14px}
+.rs-sample.tail-left::after{left:-15px;top:calc(50% - 8px);border-right-color:var(--tailclr,transparent)}
+.rs-sample.tail-right::after{right:-15px;top:calc(50% - 8px);border-left-color:var(--tailclr,transparent)}
+.rs-hit{border-radius:4px;outline:1px dashed transparent;outline-offset:2px;cursor:pointer}
+.rs-hit:hover{outline-color:rgba(255,255,255,.55)}
+.rs-hit.rs-on{outline:2px solid var(--gold)}
+.rs-hit:first-child{flex-shrink:0}
+.rs-ghost{font-size:.7em;font-weight:700;font-style:normal;opacity:.55;align-self:center;padding:0 4px;border:1px dashed currentColor;outline:0}
+.rs-ghost:hover{opacity:.9}
+.rs-colon{opacity:.75}
+.rs-badge-img{height:1.25em;width:auto;max-width:2.5em;object-fit:contain;vertical-align:middle}
+.rs-pop{width:min(460px,100%);background:var(--panel2);border:1px solid var(--acg);border-radius:14px;padding:12px 14px 14px;box-shadow:0 16px 40px rgba(0,0,0,.45);cursor:default}
+.rs-pop-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.rs-x{font:inherit;border:0;background:none;color:var(--muted);cursor:pointer;font-size:.95rem;padding:2px 6px;border-radius:6px}
+.rs-x:hover{color:var(--ink);background:var(--shade2)}
+.rs-copy{margin-top:10px;padding:10px 12px;border:1px solid var(--glass-line);border-radius:12px;background:var(--shade)}
+.rs-add{border-style:dashed}
+.rs-locked .rs-sample,.rs-locked .rs-hit{cursor:default;outline:0!important}
+.rs-locked .rs-ghost{display:none}
+.tip-q{display:inline-grid;place-items:center;width:18px;height:18px;margin-left:6px;border-radius:50%;border:1px solid var(--glass-line);color:var(--muted);font-size:.7rem;font-weight:700;cursor:help;vertical-align:middle}
+.tip-q:hover,.tip-q:focus{color:var(--gold);border-color:var(--gold);outline:none}
+.ms-row.cmd-dragging{opacity:.35}
+.ms-row.cmd-ghost{background:var(--shade2);border:1px solid var(--glass-line)}
 </style>
 </head>
 <body>
@@ -1253,7 +1307,7 @@ body.ms-dragging, body.ms-dragging *{cursor:grabbing !important}
       </div>
       <div class="right-col">
         <div class="stg" style="margin-bottom:0">
-          <div class="stg-bar"><span class="stg-title">Master Overlay layout <span class="stg-size">· 1920 × 1080 stream</span></span></div>
+          <div class="stg-bar"><span class="stg-title">Master Overlay layout <span class="stg-size" id="msSizeLabel">· 1920 × 1080 stream</span></span></div>
           <div class="stg-area" id="msArea">
             <div class="stg-screen transparency-grid" id="msScreen">
               <div class="stg-empty" id="msEmpty">Tick a tool on the left to put it on the Master Overlay.</div>
