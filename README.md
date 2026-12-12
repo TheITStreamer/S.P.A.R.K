@@ -11,10 +11,10 @@ the output, and tweaked as needed and if it was good, I went with it. The logo, 
 ## What it does
 
 * **Home** - A screen that gives you a short overview of your stream with some commands.
-<img width="1612" height="932" alt="image" src="https://github.com/user-attachments/assets/2fe2d59c-ef2f-48f2-9043-a46e999aa415" />
+<img width="1612" height="967" alt="image" src="https://github.com/user-attachments/assets/0e7bcb60-d001-468e-a757-7db7aef7388b" />
 
 * **Broadcast** - your title, category and tags without leaving SPARK, with saved presets that set all three at once. Live chat with timeout, ban, delete and pin. Raid, shoutout, polls and predictions with saved templates. Emote only, subs only and followers only chat, ad breaks and snooze.
-<img width="1612" height="932" alt="image" src="https://github.com/user-attachments/assets/411ae8be-e794-435e-9f0f-085fdde3b68a" />
+<img width="1612" height="932" alt="image" src="https://github.com/user-attachments/assets/6a519d23-eb4a-4924-9f6f-81ed36e3873a" />
 
 * **Wheel** - spin a wheel to pick from a list. Can be triggered by channel point redeems.
 <img width="1612" height="932" alt="image" src="https://github.com/user-attachments/assets/988851ce-9530-4068-bed0-140e884d7a7e" />
