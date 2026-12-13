@@ -1306,6 +1306,13 @@ export function songSnapshot() {
 // The reward Song Request made for itself. It approves and refunds its own
 // redeems, so Home's redeem queue leaves it out.
 
+// Home's previous, play/pause and next buttons. Unlike this tab's buttons it
+// lets a failure through, so Home can say Pear Desktop could not be reached.
+export async function musicControl(cmd) {
+  if (!['previous', 'play', 'pause', 'next'].includes(cmd)) return;
+  await pearPost('/' + cmd);
+}
+
 // Home's x on an "up next" song. Same as this tab's x: refunds a channel
 // point request and pulls it back out of Pear if it was already sent there.
 export function removeQueuedSong(id) { removeQueueItem(id); }

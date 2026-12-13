@@ -119,6 +119,15 @@ import { defaultCfg, deepMerge } from '/js/chat-defaults.js';
 
 const qs = new URLSearchParams(location.search);
 const DEMO = qs.get('demo') === '1';
+// ?box=<id> shows one of the extra chat boxes made in the Chat tab: its look
+// is laid over the main one. Without it, or if that box is gone, this is the
+// main chat box.
+const BOX = qs.get('box') || '';
+function boxCfg(raw){
+  const c = raw || {};
+  const extra = c._boxes && typeof c._boxes === 'object' ? c._boxes[BOX] : null;
+  return BOX && extra ? { ...c, ...extra } : c;
+}
 
 const wrap = document.getElementById('chatWrap');
 const list = document.getElementById('chatList');
@@ -517,12 +526,12 @@ function setAssets(a){
 
 // ── Live wiring ────────────────────────────────────────────────────────────
 on('_snapshot', snap=>{
-  if(snap && snap.cfg) CFG = deepMerge(defaultCfg(), snap.cfg);
+  if(snap && snap.cfg) CFG = deepMerge(defaultCfg(), boxCfg(snap.cfg));
   if(snap && snap.assets) setAssets(snap.assets);
   applyBackground();
 });
 on('settings', ev=>{
-  CFG = deepMerge(defaultCfg(), ev.cfg||{});
+  CFG = deepMerge(defaultCfg(), boxCfg(ev.cfg));
   applyBackground();
 });
 on('assets', ev=>setAssets(ev.assets));

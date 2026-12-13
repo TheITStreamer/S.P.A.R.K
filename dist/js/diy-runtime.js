@@ -479,6 +479,48 @@
   // SPARK's launch id. A different one later means SPARK restarted and its
   // event numbers began again from zero, so the widget reloads to start fresh.
   var bootId = null;
+  // D.I.Y widgets switched off on stream hide themselves, except in SPARK's own
+  // preview, which sits in a frame from another origin.
+  var hiddenNow = null;
+  function inSparkPreview() {
+    try {
+      if (window.parent === window) return false;
+      void window.parent.location.href;
+      return false;
+    } catch (e) { return true; }
+  }
+  function applyHidden(map) {
+    var off = !!(map && typeof map === 'object' && map.diy === true) && !inSparkPreview();
+    if (off === hiddenNow) return;
+    hiddenNow = off;
+    var s = document.getElementById('spark-hidden-css');
+    if (off) {
+      if (!s) {
+        s = document.createElement('style');
+        s.id = 'spark-hidden-css';
+        s.textContent = 'html{visibility:hidden!important}';
+        (document.head || document.documentElement).appendChild(s);
+      }
+    } else if (s) {
+      s.remove();
+    }
+  }
+  function deliverEvent(ev) {
+    if (ev._id) { if (ev._id <= since) return; since = ev._id; }
+    if (ev.type === 'overlay-hidden') { applyHidden(ev.hidden); return; }
+    // Design changed in the app: reload so OBS shows it without a manual refresh.
+    if (ev.type === 'diy-refresh') { if (ev.widget === WID) location.reload(); return; }
+    try { handle(ev); } catch (e) {}
+  }
+  // Browsers allow only 6 open connections to one server. Inside a Master
+  // Overlay this widget uses the Master page's connection instead of its own.
+  function findHub() {
+    try {
+      if (window.parent === window) return null;
+      var h = window.parent.__sparkHub;
+      return h && typeof h.subscribe === 'function' ? h : null;
+    } catch (e) { return null; }
+  }
   async function poll() {
     try {
       var res = await fetch('/events?since=' + since + '&tool=chat', { cache: 'no-store' });
@@ -488,6 +530,7 @@
         if (bootId != null && data.boot !== bootId) { location.reload(); return; }
         bootId = data.boot;
       }
+      if (data.hidden !== undefined) applyHidden(data.hidden);
       if (!primed) {
         // The first answer carries the Chat tab's emote and badge data.
         if (data.snapshot && data.snapshot.assets) setAssets(data.snapshot.assets);
@@ -495,15 +538,20 @@
         // (which would cause a reload loop). Live events after connect flow in.
         if (typeof data.latest === 'number') since = data.latest;
         primed = true;
+        // Inside a Master Overlay the events come from the Master page, which
+        // already has them on its one connection (see findHub).
+        var hub = findHub();
+        if (hub) {
+          try {
+            var off = hub.subscribe('chat', since, deliverEvent);
+            window.addEventListener('pagehide', function () { try { off(); } catch (e) {} });
+            return;
+          } catch (e) {}
+        }
         setTimeout(poll, 0);
         return;
       }
-      (data.events || []).forEach(function (ev) {
-        if (ev._id) { if (ev._id <= since) return; since = ev._id; }
-        // Design changed in the app: reload so OBS shows it without a manual refresh.
-        if (ev.type === 'diy-refresh') { if (ev.widget === WID) location.reload(); return; }
-        try { handle(ev); } catch (e) {}
-      });
+      (data.events || []).forEach(deliverEvent);
       if ((!data.events || !data.events.length) && typeof data.latest === 'number') {
         since = Math.max(since, data.latest);
       }

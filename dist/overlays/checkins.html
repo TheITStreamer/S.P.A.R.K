@@ -7,36 +7,39 @@
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{width:100%;height:100%;background:transparent;overflow:hidden}
 
-/* First claim — persistent */
+/* First claim — persistent. #firstPos places it; #firstBlock is the card,
+   so its entrance animation never fights the centring transforms. */
+:root{--m:20px}
+#firstPos{position:fixed;display:none}
+#firstPos.show{display:block}
+#firstPos.top-left    {top:var(--m);left:var(--m)}
+#firstPos.top-center  {top:var(--m);left:50%;transform:translateX(-50%)}
+#firstPos.top-right   {top:var(--m);right:var(--m)}
+#firstPos.middle-left {top:50%;left:var(--m);transform:translateY(-50%)}
+#firstPos.middle      {top:50%;left:50%;transform:translate(-50%,-50%)}
+#firstPos.middle-right{top:50%;right:var(--m);transform:translateY(-50%)}
+#firstPos.bottom-left {bottom:var(--m);left:var(--m)}
+#firstPos.bottom-center{bottom:var(--m);left:50%;transform:translateX(-50%)}
+#firstPos.bottom-right{bottom:var(--m);right:var(--m)}
 #firstBlock{
-  position:fixed;display:none;align-items:center;gap:12px;padding:12px 18px;
+  display:flex;align-items:center;gap:12px;padding:12px 18px;
   border:2px solid #ffc83d;border-radius:12px;background:#262040;
   box-shadow:0 4px 24px rgba(0,0,0,.5);min-width:200px;max-width:380px;color:#fff;
 }
-#firstBlock.show{display:flex}
-#firstBlock.top-left    {top:20px;left:20px}
-#firstBlock.top-center  {top:20px;left:50%;transform:translateX(-50%)}
-#firstBlock.top-right   {top:20px;right:20px}
-#firstBlock.middle-left {top:50%;left:20px;transform:translateY(-50%)}
-#firstBlock.middle      {top:50%;left:50%;transform:translate(-50%,-50%)}
-#firstBlock.middle-right{top:50%;right:20px;transform:translateY(-50%)}
-#firstBlock.bottom-left {bottom:20px;left:20px}
-#firstBlock.bottom-center{bottom:20px;left:50%;transform:translateX(-50%)}
-#firstBlock.bottom-right{bottom:20px;right:20px}
 #firstAvatar{width:48px;height:48px;border-radius:50%;object-fit:cover;flex-shrink:0;border:2px solid currentColor}
 #firstName{font-weight:800;font-size:1.05rem}
 #firstText{font-size:.85rem;margin-top:2px;opacity:.8}
 
 /* Check-in queue */
 #queue{position:fixed;display:flex;flex-direction:column;gap:8px;pointer-events:none}
-#queue.bottom-right {bottom:20px;right:20px;align-items:flex-end}
-#queue.bottom-center{bottom:20px;left:50%;transform:translateX(-50%);align-items:center}
-#queue.bottom-left  {bottom:20px;left:20px;align-items:flex-start}
-#queue.top-right    {top:20px;right:20px;align-items:flex-end;flex-direction:column-reverse}
-#queue.top-center   {top:20px;left:50%;transform:translateX(-50%);align-items:center;flex-direction:column-reverse}
-#queue.top-left     {top:20px;left:20px;align-items:flex-start;flex-direction:column-reverse}
-#queue.middle-right {top:50%;right:20px;transform:translateY(-50%);align-items:flex-end}
-#queue.middle-left  {top:50%;left:20px;transform:translateY(-50%);align-items:flex-start}
+#queue.bottom-right {bottom:var(--m);right:var(--m);align-items:flex-end}
+#queue.bottom-center{bottom:var(--m);left:50%;transform:translateX(-50%);align-items:center}
+#queue.bottom-left  {bottom:var(--m);left:var(--m);align-items:flex-start}
+#queue.top-right    {top:var(--m);right:var(--m);align-items:flex-end;flex-direction:column-reverse}
+#queue.top-center   {top:var(--m);left:50%;transform:translateX(-50%);align-items:center;flex-direction:column-reverse}
+#queue.top-left     {top:var(--m);left:var(--m);align-items:flex-start;flex-direction:column-reverse}
+#queue.middle-right {top:50%;right:var(--m);transform:translateY(-50%);align-items:flex-end}
+#queue.middle-left  {top:50%;left:var(--m);transform:translateY(-50%);align-items:flex-start}
 .ci-card{
   display:flex;align-items:center;gap:12px;
   padding:0 16px 0 6px;
@@ -63,26 +66,45 @@ html,body{width:100%;height:100%;background:transparent;overflow:hidden}
 </style>
 </head>
 <body>
-<div id="firstBlock">
+<div id="firstPos"><div id="firstBlock">
   <img id="firstAvatar" src="" alt="">
   <div>
     <div id="firstName"></div>
     <div id="firstText"></div>
   </div>
-</div>
+</div></div>
 <div id="queue"></div>
 
 <script type="module">
 import { setTool, on, startPolling } from '/js/overlay-common.js';
 
+const firstPos = document.getElementById('firstPos');
 const firstBlock = document.getElementById('firstBlock');
+
+// ?part=first shows only the First Claim card and ?part=queue only the
+// check-in cards, so each can have its own Master Overlay box. A page showing
+// one part sits flush to its box instead of 20 px in from the edge.
+const PART = new URLSearchParams(location.search).get('part') || '';
+const SHOW_FIRST = PART !== 'queue';
+const SHOW_QUEUE = PART !== 'first';
+if(PART === 'first' || PART === 'queue') document.documentElement.style.setProperty('--m', '0px');
+
+function animFor(anim, dir){
+  if(anim === 'none') return '';
+  if(anim === 'bounce') return 'bounce';
+  if(anim === 'fade') return 'fadeIn';
+  if(anim === 'pop') return 'pop';
+  return dir === 'top' ? 'slideFromTop' : dir === 'left' ? 'slideFromLeft' : dir === 'right' ? 'slideFromRight' : 'slideFromBottom';
+}
+let hideTimer = null;
+function hideFirst(){ clearTimeout(hideTimer); firstPos.className = ''; }
 const firstAvatar = document.getElementById('firstAvatar');
 const firstName = document.getElementById('firstName');
 const firstText = document.getElementById('firstText');
 const queue = document.getElementById('queue');
 
 function applyFirstStyles(cfg){
-  firstBlock.className = 'show ' + (cfg.pos||'top-right');
+  firstPos.className = 'show ' + (cfg.pos||'top-right');
   firstBlock.style.background   = (cfg.bgColor && !/^var\(/.test(cfg.bgColor)) ? cfg.bgColor : '#262040';
   firstBlock.style.borderColor  = cfg.borderColor|| '#ffc83d';
   firstBlock.style.fontFamily   = `'${cfg.font||'Segoe UI'}',sans-serif`;
@@ -107,6 +129,7 @@ function applyFirstStyles(cfg){
 }
 
 on('first', ev=>{
+  if(!SHOW_FIRST) return;
   const cfg = ev.cfg||{};
   const winner = cfg.winner||{};
   firstName.textContent = winner.display||'';
@@ -114,14 +137,21 @@ on('first', ev=>{
   if(winner.avatar){ firstAvatar.src=winner.avatar; firstAvatar.style.display='block'; }
   else { firstAvatar.style.display='none'; }
   applyFirstStyles(cfg);
+  // The entrance plays again each time a First Claim arrives.
+  const name = animFor(cfg.animation || 'none', cfg.entryDir || 'top');
+  firstBlock.style.animation = 'none';
+  void firstBlock.offsetWidth;
+  firstBlock.style.animation = name ? `${name} 0.45s cubic-bezier(.22,1,.36,1) both` : '';
+  clearTimeout(hideTimer);
   if(cfg.autoHide){
-    setTimeout(()=>{ firstBlock.className=''; firstBlock.classList.remove('show'); }, (cfg.hideSecs||30)*1000);
+    hideTimer = setTimeout(hideFirst, (cfg.hideSecs||30)*1000);
   }
 });
 
-on('first_clear', ()=>{ firstBlock.className=''; firstBlock.classList.remove('show'); });
+on('first_clear', hideFirst);
 
 on('checkin', ev=>{
+  if(!SHOW_QUEUE) return;
   // Apply queue position class
   const pos = ev.pos||'bottom-right';
   queue.className = pos;

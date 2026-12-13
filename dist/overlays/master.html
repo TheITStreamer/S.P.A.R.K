@@ -56,7 +56,7 @@ iframe{
 </div>
 
 <script type="module">
-import { setTool, on, startPolling } from '/js/overlay-common.js';
+import { setTool, on, onAny, onHidden, startPolling } from '/js/overlay-common.js';
 
 // ── Default layouts ────────────────────────────────────────────────────────────
 const DEFAULTS = {
@@ -71,9 +71,16 @@ const DEFAULTS = {
   chat:       { x: 20, y: 440, w:460, h:600 },
   counters:   { x: window.innerWidth-440, y:20, w:420, h:420 },
   srqueue:    { x: window.innerWidth-480, y: window.innerHeight-320, w:460, h:300 },
+  credits:    { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight },
 };
 const DIY_DEFAULT = { x:750, y:330, w:420, h:420 };
-function defaultFor(tool){ return DEFAULTS[tool] || DIY_DEFAULT; }
+function defaultFor(tool){ return DEFAULTS[tool] || DEFAULTS[baseOf(tool)] || DIY_DEFAULT; }
+
+// A box can show one part of a tool: "goals:<id>" is one goal bar,
+// "counters:<id>" one counter, "chat:<id>" one chat box and "checkins:first"
+// or "checkins:queue" one half of Check-ins. The part before the colon is the
+// tool it belongs to.
+function baseOf(tool){ return String(tool).split(':')[0]; }
 
 // Boxes SPARK marks with room for shadows sit this much bigger on every side,
 // and their page is told to keep its content inside the box (?pad=).
@@ -88,8 +95,11 @@ function srcOf(frame, tool){
 // Boxes beyond the eight built into this page (chat, counters, the song queue
 // and each D.I.Y widget, "diy:<id>") are added the first time SPARK names
 // them. Only names of that shape are accepted.
+const PART_PARAM = { goals:'only', counters:'only', chat:'box', checkins:'part' };
 function srcFor(tool){
   if(/^diy:[A-Za-z0-9_-]{1,64}$/.test(tool)) return '/diy?id=' + encodeURIComponent(tool.slice(4));
+  const m = /^(goals|counters|chat|checkins):([A-Za-z0-9_-]{1,64})$/.exec(tool);
+  if(m) return '/' + m[1] + '?' + PART_PARAM[m[1]] + '=' + encodeURIComponent(m[2]);
   if(/^[a-z]{2,20}$/.test(tool)) return '/' + tool;
   return '';
 }
@@ -181,10 +191,25 @@ function offerLocalLayout(){
 // first one, "main", which is also the address older setups already use.
 const myId = new URLSearchParams(location.search).get('id') || 'main';
 let setsKnown = false;
+let shownTools = {};
+// Overlays switched off on stream, { tool: true }. Their boxes stay hidden
+// until they are switched back on.
+let hidden = {};
+function isOn(tool){ return shownTools[tool] === true && hidden[baseOf(tool)] !== true; }
+function applyShown(){
+  allPanels().forEach(panel=>{ const t = panel.dataset.tool; applyVisibility(t, isOn(t)); });
+}
+onHidden(map=>{
+  const next = map || {};
+  if(JSON.stringify(next) === JSON.stringify(hidden)) return;
+  hidden = next;
+  if(setsKnown) applyShown();
+});
 function applySet(sets){
   setsKnown = true;
   const mine = sets[myId] || null;
   const tools = (mine && mine.tools) || {};
+  shownTools = tools;
   pads = (mine && mine.pads && typeof mine.pads === 'object') ? mine.pads : {};
   order = (mine && Array.isArray(mine.order)) ? mine.order : [];
   Object.keys(tools).forEach(t => { if(tools[t] === true) panelFor(t); });
@@ -193,8 +218,37 @@ function applySet(sets){
   if(mine && !mine.layouts && myId === 'main'){ applyAll(local); offerLocalLayout(); }
   else applyAll((mine && mine.layouts) || {});
   applyOrder();
-  allPanels().forEach(panel=>{ const t = panel.dataset.tool; applyVisibility(t, tools[t] === true); });
+  applyShown();
 }
+
+// ── One connection for every tool on this page ────────────────────────────────
+// Browsers allow only 6 open connections to one server, and each overlay page
+// holds one while it waits for events. This page already receives every event
+// on its own connection, so the tool pages inside it subscribe here instead of
+// waiting on their own (overlay-common.js, diy-runtime.js). Recent events are
+// kept so a tool page that is still starting up misses nothing.
+const HUB_KEEP = 300;
+const hubRecent = [];
+const hubSubs = new Set();
+window.__sparkHub = {
+  subscribe(tool, since, cb){
+    const sub = { tool: String(tool), cb };
+    hubSubs.add(sub);
+    hubRecent.forEach(ev => {
+      if(ev._tool === sub.tool && (ev._id || 0) > (since || 0)){ try{ cb(ev); }catch(e){} }
+    });
+    return () => { hubSubs.delete(sub); };
+  },
+};
+onAny(ev => {
+  hubRecent.push(ev);
+  if(hubRecent.length > HUB_KEEP) hubRecent.shift();
+  hubSubs.forEach(sub => {
+    if(ev._tool !== sub.tool) return;
+    // A tool page that has gone away throws here; it is dropped.
+    try{ sub.cb(ev); }catch(e){ hubSubs.delete(sub); }
+  });
+});
 
 // Visibility and box positions from the app
 setTool('master');

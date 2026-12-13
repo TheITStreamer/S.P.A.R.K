@@ -21,13 +21,17 @@ import { setTool, on, startPolling } from '/js/overlay-common.js';
 import { drawGoalBar, loadGoogleFont } from '/js/bar-renderer.js';
 
 const stack=document.getElementById('goalStack');
+// ?only=<goal id> shows that one goal bar on its own, at the top left, so a
+// Master Overlay box can hold just that bar and be placed anywhere.
+const ONLY=new URLSearchParams(location.search).get('only')||'';
+if(ONLY){ stack.style.left='0'; stack.style.top='0'; stack.style.bottom='auto'; }
 const rain=document.getElementById('emojiRain');
 const wraps={};
 const DEFAULT_EMOJIS=['🎉','🎊','✨','🥳','⭐','🎈','🎆','🎇'];
 
 function renderBars(goals){
   if(!goals?.length){ stack.innerHTML=''; return; }
-  const active=goals.filter(b=>b.active);
+  const active=goals.filter(b=>b.active&&(!ONLY||String(b.id)===ONLY));
   Object.keys(wraps).forEach(id=>{ if(!active.find(b=>b.id===id)){ wraps[id]?.remove(); delete wraps[id]; }});
   active.forEach(b=>{
     loadGoogleFont(b.font);

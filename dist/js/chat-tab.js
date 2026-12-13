@@ -30,8 +30,134 @@ let pronounError = '';
 let assetStatus = null;
 let assetsTimer = null;
 let chatStage = null;
-// Settings a preset never touches: they decide which messages show, or belong to one viewer.
-const KEEP_ON_PRESET = ['ignoreList','customPresets','viewers','filters','trustSeen'];
+// Settings a preset never touches: they decide which messages show, belong to
+// one viewer, or list the other chat boxes.
+const KEEP_ON_PRESET = ['ignoreList','customPresets','viewers','filters','trustSeen','boxes','mainBoxName'];
+
+// ── Chat boxes ───────────────────────────────────────────────────────────────
+// There can be several chat boxes, each with its own look and its own URL, so
+// each scene can have a different one. The first, "main", is the plain chat
+// URL and is stored at the top of the saved data. The others are stored in
+// boxes: [{ id, name, look }] and add ?box=<id> to the URL. A look is the
+// settings below; filters, the ignore list and saved presets are shared.
+//
+// cfg always holds the look of the box being edited. While that is not the
+// main box, mainLook holds the main box's look.
+const LOOK_KEYS = ['layout','roles','alerts','viewers','preset'];
+let editingBox = 'main';
+let mainLook = null;
+function clone(o){ return JSON.parse(JSON.stringify(o)); }
+function lookOf(o){
+  const r = {};
+  LOOK_KEYS.forEach(k=>{ if(o[k] !== undefined) r[k] = clone(o[k]); });
+  return r;
+}
+function boxList(){ if(!Array.isArray(cfg.boxes)) cfg.boxes = []; return cfg.boxes; }
+function mainBoxName(){ return (cfg.mainBoxName || '').trim() || 'Main chat'; }
+function boxName(id){
+  if(id === 'main') return mainBoxName();
+  const b = boxList().find(x=>x.id===id);
+  return (b && b.name) || 'Chat box';
+}
+// What gets saved: the main box at the top, every other box in boxes.
+function storedData(){
+  if(editingBox === 'main') return cfg;
+  const d = { ...cfg, ...mainLook };
+  d.boxes = boxList().map(b => b.id === editingBox ? { ...b, look: lookOf(cfg) } : b);
+  return d;
+}
+// The looks of every chat box, the main one first. Read on every chat
+// message, so nothing is copied.
+function allLooks(){
+  const others = boxList().filter(b => b && b.id !== editingBox).map(b => b.look || {});
+  return editingBox === 'main' ? [cfg].concat(others) : [mainLook || {}, cfg].concat(others);
+}
+function boxUrl(id){
+  const base = (store.overlayUrls || {}).chat || '';
+  if(!base || id === 'main') return base;
+  return base + (base.includes('?') ? '&' : '?') + 'box=' + encodeURIComponent(id);
+}
+// Fills in any settings missing from a saved look.
+function normalise(c){
+  const vs = {};
+  Object.keys(c.viewers||{}).forEach(k=>{ vs[k] = deepMerge(defaultCfg().roles.everyone, c.viewers[k]||{}); });
+  c.viewers = vs;
+  if(!c.preset) c.preset = 'Custom';
+  c.ignoreList = [];
+  return c;
+}
+function switchBox(id){
+  if(id === editingBox) return;
+  const data = storedData();
+  if(id === 'main'){
+    cfg = normalise(deepMerge(defaultCfg(), data));
+    mainLook = null;
+  } else {
+    const target = (data.boxes||[]).find(b=>b.id===id);
+    if(!target) return;
+    mainLook = lookOf(data);
+    cfg = normalise(deepMerge(defaultCfg(), { ...data, ...clone(target.look || {}) }));
+    cfg.boxes = data.boxes;
+  }
+  editingBox = id;
+  activeRole = 'everyone';
+  rsPart = ''; afPart = '';
+  buildLeft();
+  pushNow();
+}
+function newBoxId(){
+  let id;
+  do { id = Math.random().toString(36).slice(2, 10); } while(boxList().some(b=>b.id===id));
+  return id;
+}
+async function addBox(){
+  const n = boxList().length + 2;
+  const name = await uiPrompt('Name for the new chat box', 'Chat box ' + n, { okText:'Create' });
+  if(name == null) return;
+  const id = newBoxId();
+  // It starts as a copy of the box being edited, so it can be tweaked from there.
+  boxList().push({ id, name: name.trim() || ('Chat box ' + n), look: lookOf(cfg) });
+  pushNow();
+  switchBox(id);
+}
+async function renameBox(){
+  const name = await uiPrompt('New name', boxName(editingBox), { okText:'Rename' });
+  if(name == null || !name.trim()) return;
+  if(editingBox === 'main') cfg.mainBoxName = name.trim();
+  else { const b = boxList().find(x=>x.id===editingBox); if(b) b.name = name.trim(); }
+  pushNow(); buildLeft();
+}
+async function deleteBox(){
+  if(editingBox === 'main') return;
+  const id = editingBox;
+  const ok = await uiConfirm(`Delete "${boxName(id)}"? Any browser source using its URL goes back to showing your main chat box.`, { okText:'Delete', danger:true });
+  if(!ok) return;
+  switchBox('main');
+  cfg.boxes = boxList().filter(b=>b.id!==id);
+  pushNow(); buildLeft();
+}
+function boxCardHtml(){
+  const ids = ['main'].concat(boxList().map(b=>b.id));
+  return `<div class="card">
+    <h2>Chat boxes</h2>
+    <div class="hint" style="margin:0 0 8px">Each chat box has its own look and its own URL, so each scene can have a different one. Filters, the ignore list and saved presets are shared by all of them.</div>
+    <div class="ms-list">
+      ${ids.map(id=>`<button type="button" class="ms-pick${id===editingBox?' on':''}" data-chbox="${esc(id)}" aria-pressed="${id===editingBox}">${esc(boxName(id))}</button>`).join('')}
+      <button type="button" class="ms-pick ms-add" id="chBoxAdd">+ New</button>
+    </div>
+    <div class="row mt" style="gap:8px;flex-wrap:wrap">
+      <button type="button" class="btn-sm btn-ghost" id="chBoxRename">Rename</button>
+      ${editingBox!=='main' ? '<button type="button" class="btn-sm btn-ghost" id="chBoxDelete" style="color:#ff5d73">Delete</button>' : ''}
+    </div>
+    <div class="hint mt">Changes below are for <strong>${esc(boxName(editingBox))}</strong>. Its URL is under the preview. On a Master Overlay, pick which chat box shows in the Chat drop-down.</div>
+  </div>`;
+}
+function wireBoxCard(){
+  document.querySelectorAll('[data-chbox]').forEach(b=>b.addEventListener('click', ()=>switchBox(b.dataset.chbox)));
+  on('chBoxAdd','click', addBox);
+  on('chBoxRename','click', renameBox);
+  on('chBoxDelete','click', deleteBox);
+}
 function withKept(next){
   KEEP_ON_PRESET.forEach(k=>{ if(cfg[k] !== undefined) next[k] = cfg[k]; });
   return next;
@@ -61,15 +187,23 @@ function persist(){
 function pushNow(){
   syncLinked();
   if(chatStage) chatStage.refresh();
-  invoke('save_chat', { data: cfg });
-  // The first-message times are only used here, so the overlay is not sent them.
-  const { trustSeen, ...forOverlay } = cfg;
+  const data = storedData();
+  store.chat = data;
+  invoke('save_chat', { data });
+  // The first-message times are only used here, so the overlay is not sent
+  // them. The other chat boxes go as _boxes: { id: look }; a page with
+  // ?box=<id> lays that look over the main one.
+  const { trustSeen, boxes, ...forOverlay } = data;
+  const extra = {};
+  (boxes||[]).forEach(b=>{ if(b && b.id && b.look) extra[b.id] = b.look; });
+  forOverlay._boxes = extra;
   invoke('chat_overlay_settings', { cfg: forOverlay });
+  window.dispatchEvent(new CustomEvent('spark-parts-changed', { detail:{ tool:'chat' } }));
 }
 // Saves without re-sending the style to the overlay.
 function saveOnly(){
   clearTimeout(saveOnlyTimer);
-  saveOnlyTimer = setTimeout(()=>invoke('save_chat', { data: cfg }), 1000);
+  saveOnlyTimer = setTimeout(()=>invoke('save_chat', { data: storedData() }), 1000);
 }
 
 function markCustom(){
@@ -1105,6 +1239,7 @@ function buildLeft(){
   const el = $('chatLeft'); if(!el) return;
   el.innerHTML = `
     <datalist id="chFontList">${fontChoices().map(o=>`<option value="${esc(o.v)}"></option>`).join('')}</datalist>
+    ${boxCardHtml()}
     ${presetPickerHtml()}
     <div class="card">
       <h2>Look</h2>
@@ -1136,6 +1271,7 @@ function buildLeft(){
       <div id="chLiveLog" style="max-height:220px;overflow-y:auto;margin-top:8px"></div>
     </div>
   `;
+  wireBoxCard();
   wirePresetPicker();
   wireLookSection();
   wireMotionSection();
@@ -1146,6 +1282,7 @@ function buildLeft(){
   renderLiveLog();
   renderAssetStatus();
   renderOverlayBar('chOverlayMode','chOverlayUrl','chCopyUrl','chat',store.overlayUrls);
+  const u = $('chOverlayUrl'); if(u) u.value = boxUrl(editingBox);
 }
 
 // ── Twitch wiring ────────────────────────────────────────────────────────────
@@ -1234,7 +1371,7 @@ async function chatHandler(e){
   entry.held = holdReason(d, uname, isFollower);
   // Pronouns already known go with the message; unknown ones are looked up
   // and filled in on screen when the answer comes back.
-  const wantPronouns = (cfg.layout.pronouns && cfg.layout.pronouns.show) || diyWants('pronouns');
+  const wantPronouns = allLooks().some(l=>l.layout && l.layout.pronouns && l.layout.pronouns.show) || diyWants('pronouns');
   if(wantPronouns && uname && (!entry.held || entry.held==='new')){
     const p = pronounCache.get(uname);
     if(p) ev.pronoun = p;
@@ -1245,19 +1382,27 @@ async function chatHandler(e){
   invoke('chat_overlay_message', { event: ev });
 }
 
+function alertLook(kind){
+  return allLooks().find(l=>l.alerts && l.alerts[kind] && l.alerts[kind].enabled!==false) || null;
+}
+
 function goalHandler(e){
   const d = e.detail;
   if(d.kind==='follow'){
     // New follower — flip the cache immediately so their chat
     // styling updates without waiting for a fresh API check
     if(d.user_id && !String(d.user_id).startsWith('test-')) setCachedFollower(d.user_id, true);
-    if(cfg.alerts.follow.enabled===false) return;
+    // Each chat box decides for itself whether it shows the alert. The sound
+    // plays once, from the first box that has the alert switched on.
+    const look = alertLook('follow');
+    if(!look) return;
     invoke('chat_overlay_alert', { event:{ type:'alert', kind:'follow', name:d.user_name } });
-    playSfx(cfg.alerts.follow.sound);
+    playSfx(look.alerts.follow.sound);
   } else if(d.kind==='sub'){
-    if(cfg.alerts.sub.enabled===false) return;
+    const look = alertLook('sub');
+    if(!look) return;
     invoke('chat_overlay_alert', { event:{ type:'alert', kind:'sub', name:d.user_name } });
-    playSfx(cfg.alerts.sub.sound);
+    playSfx(look.alerts.sub.sound);
   } else if(d.kind==='bits'){
     // Cheers → D.I.Y alert widgets (the Chat overlay ignores unknown kinds).
     invoke('chat_overlay_alert', { event:{ type:'alert', kind:'cheer', name:d.user_name, amount:d.amount } });
@@ -1272,9 +1417,10 @@ function diyWants(key){
   return list.some(w=>w && w.type==='chat' && w.extras && w.extras[key]);
 }
 function wantedSources(){
-  const em = cfg.layout.emotes || {};
+  const looks = allLooks();
+  const any = k => looks.some(l=>l.layout && l.layout.emotes && l.layout.emotes[k]);
   const diy = diyWants('thirdParty');
-  return { seventv: !!em.seventv || diy, bttv: !!em.bttv || diy, ffz: !!em.ffz || diy, badges: true };
+  return { seventv: any('seventv') || diy, bttv: any('bttv') || diy, ffz: any('ffz') || diy, badges: true };
 }
 let lastSourcesKey = '';
 
@@ -1329,12 +1475,10 @@ export async function initChat(){
     liveLog.forEach(m=>{ m.ignored = isIgnored(m.username); });
     renderLiveLog();
   });
-  if(!cfg.preset) cfg.preset = 'Custom';
   if(!cfg.customPresets || typeof cfg.customPresets !== 'object') cfg.customPresets = saved.customPresets || {};
   // Viewer styles saved by an older version get any settings added since.
-  const vs = {};
-  Object.keys(cfg.viewers||{}).forEach(k=>{ vs[k] = deepMerge(defaultCfg().roles.everyone, cfg.viewers[k]||{}); });
-  cfg.viewers = vs;
+  normalise(cfg);
+  if(!Array.isArray(cfg.boxes)) cfg.boxes = [];
   // First-message times older than the longest wait are no longer needed.
   const ts = {}, cutoff = Date.now() - 8*24*3600*1000;
   Object.entries(cfg.trustSeen||{}).forEach(([k,v])=>{ if(Number(v) > cutoff) ts[k] = Number(v); });
@@ -1342,7 +1486,7 @@ export async function initChat(){
 
   buildLeft();
 
-  autoFold($('chatLeft'), { id:'chat', keep:['Style'] });
+  autoFold($('chatLeft'), { id:'chat', keep:['Chat boxes','Style'] });
 
   // Demo (looping showcase of every role + alerts) vs Live (real chat, exactly
   // what the OBS browser source shows). Demo is the default.
@@ -1354,11 +1498,11 @@ export async function initChat(){
       <button type="button" id="chPrevDemo" class="on">Demo</button>
       <button type="button" id="chPrevLive">Live chat</button></div>`,
     sources: ()=>{
-      const urls = store.overlayUrls || {};
       const l = cfg.layout || {};
       const up = l.direction !== 'down';
       const side = l.align === 'right' ? 'r' : l.align === 'center' ? 'c' : 'l';
-      return [{ url: urls.chat ? urls.chat + (demo ? '?demo=1' : '') : '',
+      const u = boxUrl(editingBox);
+      return [{ url: u ? u + (demo ? (u.includes('?') ? '&' : '?') + 'demo=1' : '') : '',
         w: (Number(l.width) || 460) + 2 * (Number(l.padding) || 0), h: 640, anchor: (up ? 'b' : 't') + side }];
     },
   });

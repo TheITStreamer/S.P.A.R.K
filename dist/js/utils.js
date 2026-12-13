@@ -47,6 +47,40 @@ export function renderOverlayBar(modeSelId, urlInputId, copyBtnId, tool, urls){
   }
 }
 
+// A "Show" picker in a tab's URL bar, for tools whose parts can each have their
+// own browser source: one goal bar, one counter, or one half of Check-ins.
+// Picking a part adds ?<param>=<id> to the URL in the box, so Copy copies the
+// address for that part. parts() returns [{ v, l }]; v '' means everything.
+// Call the returned function again when the list of parts changes.
+export function renderPartPicker(urlInputId, tool, param, parts){
+  const inp = $(urlInputId);
+  if(!inp) return ()=>{};
+  let sel = inp.parentElement.querySelector('select.ov-part');
+  if(!sel){
+    sel = document.createElement('select');
+    sel.className = 'ov-part';
+    sel.title = 'Which part this URL shows';
+    sel.setAttribute('aria-label', 'Which part this URL shows');
+    sel.style.cssText = 'font-size:.75rem;max-width:170px';
+    inp.parentElement.insertBefore(sel, inp);
+    sel.addEventListener('change', () => { if(sel._apply) sel._apply(); });
+  }
+  const apply = () => {
+    const root = (store.overlayUrls || {})[tool] || '';
+    inp.value = sel.value ? root + (root.includes('?') ? '&' : '?') + param + '=' + encodeURIComponent(sel.value) : root;
+  };
+  const refresh = () => {
+    const list = parts() || [];
+    const was = sel.value;
+    sel.innerHTML = list.map(p => `<option value="${esc(String(p.v))}">${esc(String(p.l))}</option>`).join("");
+    sel.value = list.some(p => String(p.v) === was) ? was : "";
+    apply();
+  };
+  sel._apply = apply;
+  refresh();
+  return refresh;
+}
+
 // ── Safe diagnostic logging ───────────────────────────────────────────────────
 // In-memory ring buffer mirrored to localStorage. Every function is fully
 // wrapped in try/catch and 100% synchronous — it can never throw, block, or

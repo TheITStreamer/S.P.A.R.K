@@ -1,5 +1,5 @@
 import { store, toolBlocked, toolEnabled } from './store.js';
-import { $, esc, renderOverlayBar } from './utils.js';
+import { $, esc, renderOverlayBar, renderPartPicker } from './utils.js';
 import { fontOptionsHtml } from './fonts.js';
 import { uiAlert, uiConfirm, uiPrompt, undoToast, toast } from './ui.js';
 
@@ -54,9 +54,19 @@ function newCounter(name){
   };
 }
 
+let refreshPartPicker = ()=>{};
+
+// The Master Overlay tab lists each counter so it can have its own box.
+function shareParts(){
+  store.counters = { ...(store.counters||{}), counters, layout };
+  refreshPartPicker();
+  window.dispatchEvent(new CustomEvent('spark-parts-changed', { detail:{ tool:'counters' } }));
+}
+
 function persist(){
   clearTimeout(saveTimer);
   saveTimer = setTimeout(()=>{ invoke('save_counters',{ data:{ counters, layout } }); }, 200);
+  shareParts();
 }
 function pushOverlay(){
   invoke('counters_overlay_update', { counters: { layout, counters } });
@@ -407,6 +417,8 @@ function buildLeft(){
   });
 
   renderOverlayBar('cntOverlayMode','cntOverlayUrl','cntCopyUrl','counters',store.overlayUrls);
+  refreshPartPicker = renderPartPicker('cntOverlayUrl','counters','only',
+    ()=>[{ v:'', l:'All counters' }].concat(counters.map(c=>({ v:String(c.id), l:c.name||'Counter' }))));
   renderList();
 }
 

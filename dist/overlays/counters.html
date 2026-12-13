@@ -35,9 +35,13 @@ import { setTool, on, startPolling } from '/js/overlay-common.js';
 
 const qs = new URLSearchParams(location.search);
 const DEMO = qs.get('demo') === '1';
+// ?only=<counter id> shows that one counter on its own, at the top left, so a
+// Master Overlay box can hold just that counter and be placed anywhere.
+const ONLY = qs.get('only') || '';
 
 const wrap = document.getElementById('cWrap');
 const list = document.getElementById('cList');
+if(ONLY) wrap.style.padding = '0';
 const boxEls = {};
 const prevVals = {};
 const loadedFonts = new Set();
@@ -122,7 +126,7 @@ function render(state){
   wrap.style.alignItems    = layout.align || 'flex-start';
   wrap.style.gap           = (layout.gap==null?10:layout.gap)+'px';
 
-  const counters = ((state && state.counters) || []).filter(c => c.visible !== false);
+  const counters = ((state && state.counters) || []).filter(c => c.visible !== false && (!ONLY || String(c.id) === ONLY));
 
   if(DEMO && counters.length === 0){
     updateCounterBox({ id:'_demo', name:'Deaths', value: demoValue, style: DEMO_STYLE });

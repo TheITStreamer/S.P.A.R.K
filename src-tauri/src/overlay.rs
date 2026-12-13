@@ -342,11 +342,13 @@ fn serve_events(app: &tauri::AppHandle, request: tiny_http::Request, url: &str) 
             let snap_val: serde_json::Value = if !snapshot.is_empty() {
                 serde_json::from_str(&snapshot).unwrap_or(serde_json::Value::Null)
             } else { serde_json::Value::Null };
+            let hidden = shared.overlay_hidden.lock().unwrap().clone();
             body = serde_json::json!({
                 "boot": shared.boot_id,
                 "latest": latest,
                 "events": events,
                 "snapshot": snap_val,
+                "hidden": hidden,
             }).to_string();
             break;
         }

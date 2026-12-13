@@ -114,8 +114,8 @@ const VAR_GROUPS = [
   // the command, so a mod running a shoutout makes {user} the mod, not the
   // subject. Both entries say so.
   { g:'The person the command is about', vars:[
-    { k:'(how it works)',   d:'These use the name typed after the command. Nobody typed a name? Then they fall back to whoever ran it. This is what makes shoutouts work when a mod runs them', ex:'a mod types "!so D3stiny82", these are all about D3stiny82' },
-    { k:'{targetusername}',  d:'Their name, spelled properly. Use this instead of {arg1}, which gives you exactly what was typed, @ sign and all', ex:'D3stiny82' },
+    { k:'(how it works)',   d:'These use the name typed after the command. Nobody typed a name? Then they fall back to whoever ran it. This is what makes shoutouts work when a mod runs them', ex:'a mod types "!so CoolViewer42", these are all about CoolViewer42' },
+    { k:'{targetusername}',  d:'Their name, spelled properly. Use this instead of {arg1}, which gives you exactly what was typed, @ sign and all', ex:'CoolViewer42' },
     { k:'{targetfollowage}', d:'How long they have followed you',                 ex:'2 years, 3 months' },
     { k:'{targetaccountage}',d:'How long they have been on Twitch',               ex:'6 years' },
     { k:'{targetavatar}',    d:'The web address of their profile picture. Use it for an overlay image, not in chat', ex:'https://.../dave.png' },
@@ -130,13 +130,13 @@ const VAR_GROUPS = [
     { k:'{subcount}',       d:'How many subscribers you have',                    ex:'87' },
     { k:'{lastfollower}',   d:'The last person to follow you. Starts over when you close SPARK', ex:'dave' },
     { k:'{lastsub}',        d:'The last person to subscribe. Starts over when you close SPARK', ex:'dave' },
-    { k:'{lastraider}',     d:'The last person to raid you. Starts over when you close SPARK', ex:'D3stiny82' },
+    { k:'{lastraider}',     d:'The last person to raid you. Starts over when you close SPARK', ex:'CoolViewer42' },
   ]},
   { g:'When a raid, follow, sub or cheer sets it off', vars:[
-    { k:'{user}',           d:'The person who raided, followed, subscribed or cheered. Nobody typed anything here, so this is them', ex:'D3stiny82' },
+    { k:'{user}',           d:'The person who raided, followed, subscribed or cheered. Nobody typed anything here, so this is them', ex:'CoolViewer42' },
     { k:'{raiders}',        d:'How many people came with the raid',                ex:'42' },
     { k:'{amount}',         d:'Bits cheered, or how many subs were gifted',        ex:'500' },
-    { k:'{targetusername}',  d:'The raider’s name. The other target variables work on them too, so a raid can show their picture', ex:'D3stiny82' },
+    { k:'{targetusername}',  d:'The raider’s name. The other target variables work on them too, so a raid can show their picture', ex:'CoolViewer42' },
   ]},
   { g:'When an ad break sets it off', vars:[
     { k:'{level}',          d:'Hype Train triggers only: the level the train just reached', ex:'3' },
@@ -360,7 +360,7 @@ function starterShoutout(){
   c.permission = 'mod';
   c.cooldown = 0;
   // {targetusername}, {accountage} and the popup's avatar all follow the name the
-  // viewer typed, so "!so D3stiny82" needs no special syntax here.
+  // viewer typed, so "!so CoolViewer42" needs no special syntax here.
   // Note there is no way to read someone else's category: Twitch only gives
   // SPARK yours, so the line uses account age instead.
   c.actions = [
@@ -858,7 +858,7 @@ async function resolveVars(text, ctx){
 
   // ── The "who is this about" rule ──
   // If the viewer typed a name after the command, these are about that person.
-  // Otherwise they are about whoever ran it, so "!so D3stiny82" needs no extra
+  // Otherwise they are about whoever ran it, so "!so CoolViewer42" needs no extra
   // syntax. The explicit :name form also resolves but is not advertised.
   const subjectFor = async (explicit) => {
     if(explicit) return await lookupUser(explicit);
@@ -1627,13 +1627,20 @@ function buildShell(){
   host.innerHTML = `
     <div id="cmdScopeWarn" class="warn" style="display:none;margin-bottom:12px"></div>
 
+    <div class="cmd-urlcard">
+      <div style="flex:1;min-width:220px">
+        <div style="font-weight:700">Commands overlay: needs its own browser source</div>
+        <div class="hint" style="margin:2px 0 0">Popups and images from your commands show on this URL only. It is not part of the Master Overlay, so add it to OBS as its own browser source, the same size as your stream.</div>
+      </div>
+      <div class="row" style="gap:6px;align-items:center">
+        <input type="text" id="cmdOverlayUrl" readonly style="width:230px;font-size:.8rem" aria-label="Commands overlay URL">
+        <button class="btn-sm" id="cmdCopyUrl">Copy</button>
+      </div>
+    </div>
+
     <div class="row" style="gap:8px;align-items:center;margin-bottom:14px">
       <button class="btn-sm" id="cmdModeCommands">Commands</button>
       <button class="btn-sm btn-ghost" id="cmdModeAuto">Auto Messages</button>
-      <div style="flex:1"></div>
-      <span class="hint" style="margin:0">Popup overlay:</span>
-      <input type="text" id="cmdOverlayUrl" readonly style="width:230px;font-size:.8rem">
-      <button class="btn-sm" id="cmdCopyUrl">Copy</button>
     </div>
 
     <!-- align-items MUST stay stretch (the default). With flex-start the two
@@ -2060,7 +2067,7 @@ function actionHtml(a, i){
       <div class="cmd-subpanel">${tab==='place' ? place : tab==='motion' ? motion : tab==='look' ? look : content}</div>
       <div class="row mt" style="gap:10px;align-items:center;flex-wrap:wrap">
         <button class="btn-sm" data-act="poptest" data-i="${i}">Test on overlay</button>
-        <span class="hint" style="margin:0">Add the popup overlay URL from the top of this tab as a browser source in your streaming software.</span>
+        <span class="hint" style="margin:0">Popups show on the Commands overlay URL at the top of this tab. It needs its own browser source in your streaming software.</span>
       </div>`;
   }
   else if(a.type === 'audio'){

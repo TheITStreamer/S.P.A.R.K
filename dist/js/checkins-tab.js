@@ -1,5 +1,5 @@
 import { store, toolBlocked, toolEnabled } from './store.js';
-import { $, esc, renderOverlayBar } from './utils.js';
+import { $, esc, renderOverlayBar, renderPartPicker } from './utils.js';
 import { playSound as playAudioFile } from './audio.js';
 import { fontOptionsHtml } from './fonts.js';
 import { uiAlert, uiConfirm, uiPrompt, undoToast, toast } from './ui.js';
@@ -217,6 +217,7 @@ function buildFirstSection(){
   <div class="card">
     <h2>First Claim</h2>
     <div class="hint">Separate reward. The first viewer to redeem this stays displayed until cleared.</div>
+    <div class="hint">To put First Claim somewhere other than your check-ins, give it its own box on the Master Overlay, or pick "First Claim only" beside the URL below the preview.</div>
     <label class="mt">Reward (from the list below)</label>
     <div class="row"><select id="ciFirstReward" style="flex:1"></select><button class="btn-sm" id="ciRefreshFirst">Refresh</button></div>
     <label class="checkrow"><input type="checkbox" id="ciFirstAny"> Any redeem = First Claim</label>
@@ -249,6 +250,14 @@ function buildFirstSection(){
       <div><label>Font size (px)</label><input id="ciFirstFs" type="number" value="${firstClaim.fontSize||15}" min="10" max="40"></div>
       <div><label>Width (px)</label><input id="ciFirstW" type="number" value="${firstClaim.width||320}" min="200" max="800"></div>
       <div><label>Height (px)<br><span style="font-size:.7rem;color:var(--muted)">0 = auto</span></label><input id="ciFirstH" type="number" value="${firstClaim.height||0}" min="0" max="300"></div>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">
+      <div><label for="ciFirstAnim">Animation</label><select id="ciFirstAnim">
+        ${[['none','None'],['slide','Slide in'],['fade','Fade in'],['pop','Pop'],['bounce','Bounce']].map(([v,l])=>`<option value="${v}" ${(firstClaim.animation||'none')===v?'selected':''}>${l}</option>`).join('')}
+      </select></div>
+      <div><label for="ciFirstDir">Slides in from</label><select id="ciFirstDir">
+        ${[['top','Top'],['bottom','Bottom'],['left','Left'],['right','Right']].map(([v,l])=>`<option value="${v}" ${(firstClaim.entryDir||'top')===v?'selected':''}>${l}</option>`).join('')}
+      </select></div>
     </div>
     <div class="row mt"><button class="btn-sm" id="ciFirstPickSfx">SFX…</button><span id="ciFirstSfxName" style="font-size:.78rem;color:var(--muted)">${firstClaim.sfx?firstClaim.sfx.split(/[\\/]/).pop():'No file'}</span><button class="btn-sm btn-ghost" id="ciFirstClearSfx">Clear</button></div>
     <label class="checkrow mt"><input type="checkbox" id="ciFirstAutoHide" ${firstClaim.autoHide?'checked':''}> Auto-hide after delay</label>
@@ -283,6 +292,8 @@ function wireFirsEvents(){
     firstClaim.fontSize = parseInt($('ciFirstFs')?.value)||15;
     firstClaim.width = parseInt($('ciFirstW')?.value)||320;
     firstClaim.height = parseInt($('ciFirstH')?.value)||0;
+    firstClaim.animation = $('ciFirstAnim')?.value||'none';
+    firstClaim.entryDir = $('ciFirstDir')?.value||'top';
     firstClaim.sfx = sfxPath;
     firstClaim.autoHide = $('ciFirstAutoHide')?.checked||false;
     firstClaim.hideSecs = parseInt($('ciFirstHideSecs')?.value)||30;
@@ -472,6 +483,11 @@ function buildLeft(){
   });
 
   renderOverlayBar('ciOverlayMode','ciOverlayUrl','ciCopyUrl','checkins',store.overlayUrls);
+  renderPartPicker('ciOverlayUrl','checkins','part', ()=>[
+    { v:'',      l:'Everything' },
+    { v:'first', l:'First Claim only' },
+    { v:'queue', l:'Check-ins only' },
+  ]);
   buildFirstSection();
   renderConfigList();
 }

@@ -8,7 +8,7 @@ what's there. Everything below reflects the code as of v0.9.0.
 ## SPARK Project Instructions
 
 **Project:** S.P.A.R.K. — Streaming Panel for Alerts, Redeems and Key tools
-**Location:** `D:\Streamer Apps\SPARK` (Kyle's machine)
+**Location:** `D:\Streamer Apps\SPARK` (dev machine)
 **Framework:** Tauri v2, Windows only
 **GitHub:** https://github.com/TheITStreamer/S.P.A.R.K
 **Overlay server:** port 4747 — but it SCANS 4747-4797 and takes the first free
@@ -75,7 +75,7 @@ D.I.Y widgets are generated in Rust rather than being a file.
 
 - **Never block boot.** Anything that could hang goes in the background.
 - **Rust rebuild needed for everything.** See above.
-- **Kyle cannot open DevTools** in production builds. Anything that fails
+- **The developer cannot open DevTools** in production builds. Anything that fails
   silently is undiagnosable for him — always surface a real error.
 - **Syntax check** JS with `node --check` before packaging.
 - **HTML5 drag API is unreliable** in this WebView — use mousedown/mousemove.
@@ -105,9 +105,9 @@ Now Playing overlay in three styles, blocked-songs list.
 
 ### Before building anything
 
-Verify what you are going to do with Kyle first.
+Verify what you are going to do with the developer first.
 
 Read the actual files rather than working from memory — this document describes
 the shape of things, not the current contents.
 
-Kyle prefers plain language over jargon, and short answers over long ones.
+The developer prefers plain language over jargon, and short answers over long ones.

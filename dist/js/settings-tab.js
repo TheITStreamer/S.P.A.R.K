@@ -7,6 +7,7 @@ import { THEMES, CUSTOM, applyTheme, currentTheme, currentAccentHex, cleanHex } 
 import * as fonts from './fonts.js';
 import { uiAlert, uiConfirm, uiPrompt, undoToast, toast } from './ui.js';
 import { buildManual } from './command-manual.js';
+import { renderOverlaySwitchCard } from './overlay-switch.js';
 
 const { invoke } = window.__TAURI__.core;
 
@@ -179,6 +180,7 @@ export async function initSettings(){
     <div id="settToolList"></div>
     <span class="ok" id="settToolsOk" style="display:none">Saved!</span>
   </div>
+  <div class="card" id="settOverlaySwitch"></div>
   <div class="card">
     <h2>Command Manual</h2>
     <div class="hint" style="margin-bottom:10px">Copies a list of every chat command, your own included, ready to paste into Discord. Commands are grouped by who can use them, so your mods have a cheat sheet too.</div>
@@ -257,6 +259,7 @@ export async function initSettings(){
   }
   renderThemes();
   renderToolToggles();
+  renderOverlaySwitchCard($('settOverlaySwitch'));
   renderFonts();
   // Existing installs have no profiles; give them one pointing at the data
   // already on disk so this feature can never look like it wiped a setup.

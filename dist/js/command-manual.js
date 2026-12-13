@@ -159,6 +159,13 @@ function builtIns(data, enabledOnly){
     add('!delcom', 'Delete a command: !delcom !name', 'mod');
   }
 
+  // Overlays on stream
+  const oc = (data.settings || {}).overlayCmd || {};
+  if(!enabledOnly || oc.enabled !== false){
+    const on = bang(oc.name || '!overlay');
+    add(on, `Switch an overlay on or off: ${on} goals off, ${on} chat on, ${on} all off`, oc.who || 'mod');
+  }
+
   return out;
 }
 

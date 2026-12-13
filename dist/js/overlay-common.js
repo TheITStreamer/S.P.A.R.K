@@ -36,6 +36,8 @@
 })();
 
 const handlers = {};
+let anyHandler = null;
+let hiddenHandler = null;
 let since = 0;
 // SPARK's launch id, from the first reply. A different one later means SPARK
 // restarted: its event numbers began again from zero, so this page reloads to
@@ -47,42 +49,136 @@ export function setTool(tool){ toolFilter = tool; }
 
 export function on(type, fn){ handlers[type] = fn; }
 
+// Every new event, whatever its type. The Master Overlay uses it to pass
+// events on to the tools inside it.
+export function onAny(fn){ anyHandler = fn; }
+
+// Overlays switched off on stream. SPARK sends { tool: true } for every tool
+// that is off, both with each reply from /events and as an "overlay-hidden"
+// event when it changes. A tool page hides itself while its tool is off. The
+// Master page hides the boxes itself, so it takes the list through onHidden.
+export function onHidden(fn){ hiddenHandler = fn; }
+
+// A page inside SPARK's own window (a tab's live preview) always shows, so the
+// streamer can still see and style an overlay that is off on stream. Those
+// pages sit in a frame from another origin, which cannot be read.
+function inSparkPreview(){
+  try{
+    if(window.parent === window) return false;
+    void window.parent.location.href;
+    return false;
+  }catch(e){ return true; }
+}
+
+let hiddenNow = null;
+function applyHidden(map){
+  const m = (map && typeof map === 'object') ? map : {};
+  if(toolFilter === 'master'){
+    if(hiddenHandler){ try{ hiddenHandler(m); }catch(e){} }
+    return;
+  }
+  const off = m[toolFilter] === true && !inSparkPreview();
+  if(off === hiddenNow) return;
+  hiddenNow = off;
+  if(typeof document === 'undefined') return;
+  let s = document.getElementById('spark-hidden-css');
+  if(off){
+    if(!s){
+      s = document.createElement('style');
+      s.id = 'spark-hidden-css';
+      s.textContent = 'html{visibility:hidden!important}';
+      (document.head || document.documentElement).appendChild(s);
+    }
+  } else if(s){
+    s.remove();
+  }
+}
+
+// Browsers allow only 6 open connections to one server, and every overlay page
+// holds one open while it waits for events. Inside a Master Overlay, a tool
+// page therefore does not wait on its own: it asks once for its starting
+// state, then takes its events from the Master page, which already receives
+// everything on its one connection (window.__sparkHub, in master.html).
+function findHub(){
+  try{
+    if(window.parent === window) return null;
+    const h = window.parent.__sparkHub;
+    return h && typeof h.subscribe === 'function' ? h : null;
+  }catch(e){ return null; }
+}
+
 export function startPolling(){
-  poll();
+  const hub = toolFilter && toolFilter !== 'master' ? findHub() : null;
+  if(hub) startViaHub(hub);
+  else poll();
+}
+
+// One event: skipped if already seen, otherwise handed to its handler.
+function deliver(ev){
+  // Long-poll is at-least-once: if a response is lost client-side after the
+  // server sent it, the retry re-delivers the same events. Skip anything we
+  // already processed so one-shot events (wheel spins etc.) never replay.
+  if(ev._id){
+    if(ev._id <= since) return;
+    since = ev._id;
+  }
+  if(anyHandler){ try{ anyHandler(ev); }catch(e){} }
+  if(ev.type === 'overlay-hidden') applyHidden(ev.hidden);
+  const h = handlers[ev.type];
+  if(h) h(ev);
+}
+
+// Handles one reply from /events. Returns false when the page is reloading.
+function handleReply(data){
+  if(data.boot != null){
+    if(boot != null && data.boot !== boot){ location.reload(); return false; }
+    boot = data.boot;
+  }
+  if(data.hidden !== undefined) applyHidden(data.hidden);
+  if(data.snapshot && since === 0 && handlers['_snapshot']){
+    handlers['_snapshot'](data.snapshot);
+  }
+  (data.events||[]).forEach(deliver);
+  if((!data.events || data.events.length === 0) && typeof data.latest === 'number'){
+    since = Math.max(since, data.latest);
+  }
+  return true;
+}
+
+function eventsUrl(){
+  // master gets unfiltered; per-tool pages filter by tool name
+  const toolParam = toolFilter && toolFilter !== 'master' ? '&tool=' + toolFilter : '';
+  return '/events?since=' + since + toolParam;
 }
 
 async function poll(){
-  // master gets unfiltered; per-tool pages filter by tool name
-  const toolParam = toolFilter && toolFilter !== 'master' ? '&tool=' + toolFilter : '';
-  const url = '/events?since=' + since + toolParam;
   try{
-    const res = await fetch(url, { cache:'no-store' });
+    const res = await fetch(eventsUrl(), { cache:'no-store' });
     if(!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
-    if(data.boot != null){
-      if(boot != null && data.boot !== boot){ location.reload(); return; }
-      boot = data.boot;
-    }
-    if(data.snapshot && since === 0 && handlers['_snapshot']){
-      handlers['_snapshot'](data.snapshot);
-    }
-    (data.events||[]).forEach(ev=>{
-      // Long-poll is at-least-once: if a response is lost client-side after the
-      // server sent it, the retry re-delivers the same events. Skip anything we
-      // already processed so one-shot events (wheel spins etc.) never replay.
-      if(ev._id){
-        if(ev._id <= since) return;
-        since = ev._id;
-      }
-      const h = handlers[ev.type];
-      if(h) h(ev);
-    });
-    if((!data.events || data.events.length === 0) && typeof data.latest === 'number'){
-      since = Math.max(since, data.latest);
-    }
+    if(!handleReply(data)) return;
     setTimeout(poll, 0);
   }catch(e){
     console.warn('overlay poll error:', e);
     setTimeout(poll, 800);
   }
+}
+
+// The first request (since=0) is answered straight away, so it never holds a
+// connection. After it, events come from the Master page.
+async function startViaHub(hub){
+  try{
+    const res = await fetch(eventsUrl(), { cache:'no-store' });
+    if(!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    if(!handleReply(data)) return;
+  }catch(e){
+    console.warn('overlay start error:', e);
+    setTimeout(() => startViaHub(hub), 800);
+    return;
+  }
+  let off = null;
+  try{ off = hub.subscribe(toolFilter, since, deliver); }
+  catch(e){ poll(); return; }
+  window.addEventListener('pagehide', () => { try{ if(off) off(); }catch(e){} });
 }

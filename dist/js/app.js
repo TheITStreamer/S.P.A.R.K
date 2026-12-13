@@ -19,6 +19,7 @@ import { initHome }       from './home.js';
 import { initMarkers }    from './markers.js';
 import { initLayouts }    from './tab-layouts.js';
 import { initMaster }     from './master-tab.js';
+import { initOverlaySwitch } from './overlay-switch.js';
 import { initSettings }   from './settings-tab.js';
 import { initReauth }     from './reauth.js';
 import { initFonts }      from './fonts.js';
@@ -246,6 +247,8 @@ const HELP_CONTENT = {
       + '<p>In the editor, pick a celebration sound and tick <strong>Channel emotes</strong> to rain your own emotes on the overlay when a goal is hit.</p>'
       + '<h3>OBS Overlay</h3>'
       + '<p>Copy the <strong>Overlay URL</strong> and add it as a Browser Source in OBS to show goal bars on stream.</p>'
+      + '<h3>Goals in different places</h3>'
+      + '<p>Pick a goal in <strong>Show</strong> beside the URL under the preview, then Copy, and that URL shows only that goal. Or on a Master Overlay, click <strong>Pick</strong> beside Goals and each goal you tick gets its own box.</p>'
   },
   checkins: {
     title: 'Check-ins',
@@ -260,9 +263,11 @@ const HELP_CONTENT = {
       + '<li>Use the <strong>Test</strong> button on any config (or the First Claim card) to fire a fake popup without spending channel points.</li>'
       + '</ul>'
       + '<h3>First Claim</h3>'
-      + '<p>Set a separate reward for <strong>First Claim</strong>, a persistent block showing the first viewer to check in each stream. Resets when SPARK restarts.</p>'
+      + '<p>Set a separate reward for <strong>First Claim</strong>, a persistent block showing the first viewer to check in each stream. Resets when SPARK restarts. It has its own look, separate from the check-in cards, including its own <strong>Animation</strong> and <strong>Slides in from</strong>.</p>'
       + '<h3>OBS Overlay</h3>'
       + '<p>Copy the <strong>Overlay URL</strong> and add it as a Browser Source in OBS to show check-in popups on stream.</p>'
+      + '<h3>First Claim in a different place</h3>'
+      + '<p>Pick <strong>First Claim only</strong> or <strong>Check-ins only</strong> in <strong>Show</strong> beside the URL, then Copy, and add each as its own browser source. Or on a Master Overlay, click <strong>Pick</strong> beside Check-ins and tick <strong>First Claim</strong> and <strong>Check-in cards</strong> so each gets its own box.</p>'
   },
   songrequest: {
     title: 'Song Request',
@@ -296,8 +301,8 @@ const HELP_CONTENT = {
       + '<p>Enable <strong>Send chat messages</strong> to post automatic responses. Customise each message using tokens like <code>&lt;&lt;username&gt;&gt;</code>, <code>&lt;&lt;song&gt;&gt;</code>, <code>&lt;&lt;time&gt;&gt;</code>, and more.</p>'
       + '<h3>OBS Overlays</h3>'
       + '<ul>'
-      + '<li><strong>Now Playing</strong>: Browser Source at <code>http://localhost:4747/nowplaying</code>. Choose Card, Minimal, Banner, or Blend style, and set the seek bar colour to match your scene. Tick <strong>Fade out after</strong> and set the seconds to have the player show for each new song, then fade away. Pausing and resuming does not bring it back.</li>'
-      + '<li><strong>Song Queue</strong>: enable "Show queue overlay" and add a Browser Source at <code>http://localhost:4747/srqueue</code>. It hides itself when empty.</li>'
+      + '<li><strong>Now Playing</strong>: copy its URL from under the preview and add it as a Browser Source. Choose Card, Minimal, Banner, or Blend style, and set the seek bar colour to match your scene. Tick <strong>Fade out after</strong> and set the seconds to have the player show for each new song, then fade away. Pausing and resuming does not bring it back.</li>'
+      + '<li><strong>Song Queue</strong>: enable "Show queue overlay" and add its URL as a Browser Source. It hides itself when empty.</li>'
       + '</ul>'
       + '<h3>Host Controls</h3>'
       + '<p>Use <strong>Manual Request</strong> to add songs yourself. Use the playback buttons in the Now Playing panel to control Pear Desktop directly from SPARK.</p>'
@@ -306,6 +311,8 @@ const HELP_CONTENT = {
     title: 'Chat',
     html: '<h3>Overview</h3>'
       + '<p>Shows live Twitch chat in-app and drives a fully customisable chat overlay for OBS. The preview on the right loops a demo of every option, or switch it to <strong>Live chat</strong>.</p>'
+      + '<h3>Chat boxes</h3>'
+      + '<p>Click <strong>+ New</strong> under Chat boxes to make another chat box with its own look and its own URL, so each scene can have a different one. Everything below the box picker changes the box you have picked. Filters, the ignore list and saved presets are shared by all of them. On a Master Overlay, pick which chat box shows under Chat, Pick.</p>'
       + '<h3>Style Presets</h3>'
       + '<p>Pick a built-in look, then tweak anything: Serious, Bland, Neon Cyberpunk, Retro Arcade, Elegant Gold, Spooky, Cutesy, Comic Speech Bubbles, RPG Dialogue Box, Hacker Terminal, Synthwave (sideways), Cozy Café, Frosted Glass, Sticky Notes (tilted) and Sports Ticker (sideways). Changing a setting switches to <strong>Custom</strong>. Picking a preset never changes your Filters or your styles for single viewers.</p>'
       + '<h3>Look</h3>'
@@ -365,6 +372,8 @@ const HELP_CONTENT = {
       + '<p>Pick a colour theme or go fully <strong>Custom</strong>: shape, glow, fonts, separate colours/sizes for the label and the number, a change animation (pop/bounce/shake/flash), and a text template using <code>{name}</code> and <code>{value}</code>.</p>'
       + '<h3>OBS Overlay</h3>'
       + '<p>Copy the <strong>Overlay URL</strong> and add it as a Browser Source in OBS. All visible counters render together, stacked or in a row.</p>'
+      + '<h3>Counters in different places</h3>'
+      + '<p>Pick a counter in <strong>Show</strong> beside the URL under the preview, then Copy, and that URL shows only that counter. Or on a Master Overlay, click <strong>Pick</strong> beside Counters and each counter you tick gets its own box.</p>'
   },
   commands: {
     title: 'Commands',
@@ -388,7 +397,7 @@ const HELP_CONTENT = {
       + '<li><strong>Chat message</strong> posts normally. <strong>Announcement</strong> posts the highlighted block Twitch shows for <code>/announce</code>. <strong>Play a sound</strong> plays an audio file through SPARK.</li>'
       + '<li><strong>Trigger a SPARK tool</strong> makes the command drive another tab: spin the wheel, open or draw the giveaway, start a timer, move a counter or goal bar, roll the credits, control the pomodoro. If that tool is switched off in Settings the step is skipped and the rest of the command still runs.</li>'
       + '<li><strong>Wait</strong> pauses before the next action. It only affects that one run — another command, or the same one from someone else, carries on as normal.</li>'
-      + '<li><strong>Show on overlay</strong> puts text and/or an image on screen for a few seconds. Its settings are split into <strong>What shows</strong>, <strong>Where</strong>, <strong>How it moves</strong> and <strong>Look</strong>. Add the popup overlay URL from the tab header as a browser source in your streaming software. The image can come from a file, a URL, or the <strong>profile picture of whoever is @mentioned</strong>, which is what makes a shoutout command work. Placement is either a preset corner or exact X/Y coordinates in px or %. Text can reveal itself with a <strong>typewriter</strong>, word-by-word or letter-pop effect, and <strong>Padding</strong> controls how much space sits between the content and the border — set it to 0 for a border snug against the image. The "seconds on screen" hold starts after the reveal finishes, so it always means that long actually readable.</li>'
+      + '<li><strong>Show on overlay</strong> puts text and/or an image on screen for a few seconds. Its settings are split into <strong>What shows</strong>, <strong>Where</strong>, <strong>How it moves</strong> and <strong>Look</strong>. It shows on the <strong>Commands overlay URL</strong> in the box at the top of this tab, which needs its own browser source in your streaming software. It is not part of the Master Overlay. The image can come from a file, a URL, or the <strong>profile picture of whoever is @mentioned</strong>, which is what makes a shoutout command work. Placement is either a preset corner or exact X/Y coordinates in px or %. Text can reveal itself with a <strong>typewriter</strong>, word-by-word or letter-pop effect, and <strong>Padding</strong> controls how much space sits between the content and the border — set it to 0 for a border snug against the image. The "seconds on screen" hold starts after the reveal finishes, so it always means that long actually readable.</li>'
       + '<li><strong>Other names for it</strong> let the same command answer to several names, e.g. <code>!dc</code> and <code>!server</code>.</li>'
       + '<li>Under <strong>Who and when</strong>, <strong>Wait between uses</strong> limits the whole channel and <strong>Wait per viewer</strong> limits one person. You and your mods always skip both.</li>'
       + '<li>Under <strong>Triggers</strong>, attach a <strong>channel point reward</strong> so a redeem runs the same steps.</li>'
@@ -407,7 +416,7 @@ const HELP_CONTENT = {
       + '<p><code>{adduration}</code> is how many seconds the break runs for. <code>{adnextin}</code> is how long until it starts, which only means anything on the warning.</p>'
       + '<p>Tick <strong>Ads are coming up</strong> and a box appears under it: <strong>Run it … seconds before the ad starts</strong>. There is one ad schedule, so that timing is shared by every command.</p>'
       + '<p>Two things worth knowing, both down to what Twitch does and does not tell an app. Twitch has no “an ad is coming” event, so SPARK watches your ad schedule instead — if you snooze a break after the warning has already gone out, chat has been told about an ad that is no longer coming. And nothing reports that a break has ended, so <strong>Ads finish</strong> is worked out from the start time plus the length Twitch reported. A break you cut short by hand will finish a little late.</p>'
-      + '<p>These need a Twitch permission added in this release. If a warning appears at the top of the tab, go to <strong>Settings</strong>, click <strong>Log out</strong>, then connect again — a plain reconnect reuses the old permissions.</p>'
+      + '<p>These need a newer Twitch permission. If a warning appears at the top of the tab, go to <strong>Settings</strong>, click <strong>Log out</strong>, then connect again — a plain reconnect reuses the old permissions.</p>'
       + '<p>Nobody types anything for these, so cooldowns and permission do not apply. The starter pack includes a ready-made <code>!raidthanks</code> that thanks the raider in chat and shows their picture on stream.</p>'
       + '<h3>When A Command Is Active</h3>'
       + '<p><strong>Active</strong> can limit a command to while you are live, or while you are offline. <strong>Only in these categories</strong> limits it to certain games — comma separated, matched loosely, so "zelda" catches "The Legend of Zelda". A command that is out of season stays silent rather than replying with an excuse.</p>'
@@ -426,9 +435,9 @@ const HELP_CONTENT = {
       + '<p>A variable is a placeholder. You type one into a box and SPARK swaps it for the real thing when the command runs. Type <code>Thanks for the follow, {user}!</code> and chat sees <em>Thanks for the follow, DaveTheStreamer!</em></p>'
       + '<p>There are a lot of them, so the full list sits behind <strong>Variables you can use</strong> under the actions. They are grouped by what they are about, and each one shows what it turns into.</p>'
       + '<p>The ones you will use most: <code>{user}</code> for who ran the command, <code>{args}</code> for whatever they typed after it, plus <code>{uptime}</code>, <code>{game}</code>, <code>{followers}</code> and <code>{song}</code>.</p>'
-      + '<p><strong>Shoutouts work on their own.</strong> A few variables follow the name the viewer typed: <code>{targetusername}</code>, <code>{targetavatar}</code>, <code>{targetfollowage}</code> and <code>{targetaccountage}</code>. So if someone types <code>!so D3stiny82</code>, <code>{targetavatar}</code> is D3stiny82\'s picture. If nobody was named, they fall back to whoever ran the command, so a plain <code>!followage</code> still shows that person\'s own.</p>'
-      + '<p><strong>Watch out for this one.</strong> <code>{user}</code> is whoever <em>ran</em> the command. If your mod types <code>!so D3stiny82</code> then <code>{user}</code> is your mod, not D3stiny82. For the person being shouted out, use <code>{targetusername}</code>. The built-in <code>!so</code> already does this correctly, so it is a safe thing to copy.</p>'
-      + '<p>Use <code>{targetusername}</code> rather than <code>{arg1}</code> for this. <code>{arg1}</code> gives you exactly what was typed, so <code>!so @D3stiny82</code> would put the @ into your link and break it. <code>{targetusername}</code> asks Twitch for the real name, and it also still works on a raid, where nobody typed anything at all.</p>'
+      + '<p><strong>Shoutouts work on their own.</strong> A few variables follow the name the viewer typed: <code>{targetusername}</code>, <code>{targetavatar}</code>, <code>{targetfollowage}</code> and <code>{targetaccountage}</code>. So if someone types <code>!so CoolViewer42</code>, <code>{targetavatar}</code> is CoolViewer42\'s picture. If nobody was named, they fall back to whoever ran the command, so a plain <code>!followage</code> still shows that person\'s own.</p>'
+      + '<p><strong>Watch out for this one.</strong> <code>{user}</code> is whoever <em>ran</em> the command. If your mod types <code>!so CoolViewer42</code> then <code>{user}</code> is your mod, not CoolViewer42. For the person being shouted out, use <code>{targetusername}</code>. The built-in <code>!so</code> already does this correctly, so it is a safe thing to copy.</p>'
+      + '<p>Use <code>{targetusername}</code> rather than <code>{arg1}</code> for this. <code>{arg1}</code> gives you exactly what was typed, so <code>!so @CoolViewer42</code> would put the @ into your link and break it. <code>{targetusername}</code> asks Twitch for the real name, and it also still works on a raid, where nobody typed anything at all.</p>'
       + '<p>The preview under each box always shows what chat will get, so you never have to guess.</p>'
       + '<h3>Auto Messages</h3>'
       + '<ul>'
@@ -437,7 +446,7 @@ const HELP_CONTENT = {
       + '<li>By default nothing posts while you are offline.</li>'
       + '</ul>'
       + '<h3>Announcements Permission</h3>'
-      + '<p>Announcements need a Twitch permission added in this release. If you connected before it, a warning appears at the top of this tab. Go to <strong>Settings</strong>, click <strong>Log out</strong>, then connect again — a plain reconnect reuses the old permissions, so the full log out is the part that matters. Chat messages and sounds work either way.</p>'
+      + '<p>Announcements need a newer Twitch permission. If you connected before SPARK asked for it, a warning appears at the top of this tab. Go to <strong>Settings</strong>, click <strong>Log out</strong>, then connect again — a plain reconnect reuses the old permissions, so the full log out is the part that matters. Chat messages and sounds work either way.</p>'
       + '<h3>Italics</h3>'
       + '<p>There is no <code>/me</code> option: Twitch\'s message API drops anything starting with a slash. Use an announcement when you want a message to stand out.</p>'
   },
@@ -528,7 +537,7 @@ const HELP_CONTENT = {
       + '<li>If you open SPARK part way through a real hype train, it picks up the one already running rather than waiting for the next.</li>'
       + '</ul>'
       + '<h3>Adding a widget</h3>'
-      + '<p>Click <strong>Chat widget</strong> or <strong>Alert widget</strong>. Each one you add gets its own overlay URL. Use <strong>Edit</strong> to open it, <strong>Duplicate</strong> to copy one and try a variation, and the preview on the right runs demo traffic so you can style without waiting for real activity.</p>'
+      + '<p>Click <strong>+ Chat widget</strong>, <strong>+ Alert widget</strong> or <strong>+ Hype train widget</strong>. Each one you add gets its own overlay URL. Use <strong>Edit</strong> to open it, <strong>Duplicate</strong> to copy one and try a variation, and the preview on the right runs demo traffic so you can style without waiting for real activity.</p>'
       + '<h3>Designer or Custom CSS</h3>'
       + '<p>Every widget has two modes and you can switch any time. What you set in one mode does not change the other.</p>'
       + '<ul>'
@@ -561,17 +570,23 @@ const HELP_CONTENT = {
   master: {
     title: 'Master Overlay',
     html: '<h3>Overview</h3>'
-      + '<p>One browser source that shows several tools at once: wheel, giveaway, timers, tasks, pomodoro, goals, check-ins, now playing, chat, counters, the song queue and your D.I.Y widgets. Add it in your streaming software at the stream size you picked (1080p, 1440p or 4K), and arrange everything from this tab.</p>'
+      + '<p>One browser source that shows several tools at once: wheel, giveaway, timers, tasks, pomodoro, goals, check-ins, now playing, chat, counters, the song queue, credits and your D.I.Y widgets. Add it in your streaming software at the stream size you picked (1080p, 1440p or 4K), and arrange everything from this tab.</p>'
       + '<h3>More than one</h3>'
       + '<p>Click <strong>+ New</strong> to make another Master Overlay, with its own tools, layout and URL. Put a different one in each scene. <strong>Make a copy</strong> starts a new one from the one you are on. The first one keeps the plain URL, so setups from before keep working.</p>'
       + '<h3>Arranging the boxes</h3>'
       + '<ul>'
       + '<li>Tick a tool on the left to put its box on the picture.</li>'
       + '<li>Drag a box to move it. Drag the square on its corner to resize it.</li>'
-      + '<li>Boxes snap to a 10 px grid. Hold <strong>Shift</strong> while dragging to place them freely.</li>'
+      + '<li>Boxes snap to the centre and edges of the stream and to the edges and centres of other boxes. A pink line shows what it snapped to. Hold <strong>Alt</strong> while dragging to place it freely.</li>'
+      + '<li>Click a box, then use the <strong>arrow keys</strong> to move it 1 px at a time, or 5 px with <strong>Shift</strong> held.</li>'
+      + '<li>Tick <strong>Centre lines</strong> above the picture to see the middle of the stream.</li>'
       + '<li>Click a box to type its exact position and size instead.</li>'
       + '<li>Boxes can go past the edge of the stream, for a box that should sit partly off screen. If one gets lost, click <strong>↺</strong> beside its name to bring it back on screen.</li>'
       + '</ul>'
+      + '<h3>One box per part</h3>'
+      + '<p>Goals, Check-ins, Chat, Counters and D.I.Y widgets come in parts. Click <strong>Pick</strong> beside one to choose its parts, and each part you tick gets its own box: one per goal bar, one per counter, First Claim apart from the check-in cards, or one of your chat boxes. The first choice in Goals, Check-ins and Counters puts every part in one box, the way it has always worked.</p>'
+      + '<h3>Off on stream</h3>'
+      + '<p>An overlay switched off in Settings, or with the overlay chat command, shows <strong>Off on stream</strong> in the list and is dimmed on the picture. It stays hidden on stream until it is switched back on. Click the label to switch it on.</p>'
       + '<h3>Which box is in front</h3>'
       + '<p>Drag a tool up or down the list by its grip. The top of the list is in front, so it covers anything below it where boxes overlap.</p>'
       + '<h3>Shadows cut off</h3>'
@@ -632,12 +647,11 @@ const HELP_CONTENT = {
     html: '<h3>Updates</h3>'
       + '<p>SPARK checks GitHub for a new release shortly after it starts, and shows you what changed if there is one. <strong>Not now</strong> hides that version until the next one comes out.</p>'
       + '<p><strong>Check for updates</strong> in the About card asks straight away and tells you the result either way — including the reason if it could not ask, such as being offline or GitHub temporarily limiting how often it will answer.</p>'
-      + '<h3>Theme</h3>'
-      + '<p>Six looks for SPARK itself: Midnight Purple, Deep Ocean, Charcoal, Forest, Ember and Light. Click one and it applies straight away.</p>'
+      + '<h3>Accent colour</h3>'
+      + '<p>Pick the colour SPARK itself uses: Violet, Teal, Rose, Amber, Ice or Lime, or <strong>Your own</strong> to choose any colour. It applies straight away.</p>'
       + '<ul>'
       + '<li>Your overlays are not touched. What goes out on stream stays exactly as you designed it, because those are your colours rather than SPARK\'s.</li>'
-      + '<li>The theme is saved with the profile you are on, so a co-working setup could be charcoal while your everything setup stays purple.</li>'
-      + '<li>Light keeps the gold buttons but darkens gold text, since bright gold on white cannot be read.</li>'
+      + '<li>The accent colour is saved with the profile you are on, so each setup can have its own.</li>'
       + '</ul>'
       + '<h3>Profiles</h3>'
       + '<p>A profile is a whole SPARK setup saved under a name. Keep one for a quiet stream with almost nothing running, one for co-working, one with everything switched on, and swap between them instead of rebuilding your setup each time.</p>'
@@ -654,7 +668,6 @@ const HELP_CONTENT = {
       + '<p>Some things follow you rather than the setup, so switching never disturbs them:</p>'
       + '<ul>'
       + '<li>Your Twitch connection, so a switch never signs you out.</li>'
-      + '<li>Your YouTube Music connection for song requests.</li>'
       + '<li>Check-in counts, so a regular\'s total never appears to jump around.</li>'
       + '<li>The credits chatter history for the stream you are on.</li>'
       + '<li>The bot and user ignore list.</li>'
@@ -665,6 +678,9 @@ const HELP_CONTENT = {
       + '<h3>Tool Availability</h3>'
       + '<p>Turn a tool off and it stops answering chat commands and channel point redeems. Viewers who try get the message you set next to it. Changes save the moment you tick a box.</p>'
       + '<p>Redeems still spend the viewer\'s points even when the tool is off, so disable the reward in your Twitch dashboard too if you want it fully stopped.</p>'
+      + '<h3>Overlays on Stream</h3>'
+      + '<p>Untick an overlay to hide it on stream. It stays in OBS and on your Master Overlays, and comes straight back when you tick it again. SPARK\'s own previews still show it, so you can keep styling it. <strong>All on</strong> and <strong>All off</strong> switch every overlay at once.</p>'
+      + '<p>Chat can switch them too: <code>!overlay goals off</code>, <code>!overlay goals on</code>, or <code>!overlay all off</code>. The names to use are listed under the command box. <strong>Who can use it</strong> can be Broadcaster only, Mods, VIPs, Subs, Followers or Everyone, and each choice also lets in everyone above it. You can rename the command, and untick <strong>Reply in chat</strong> to switch quietly.</p>'
       + '<h3>Command Manual</h3>'
       + '<p><strong>Copy Manual</strong> copies every chat command SPARK answers to as a list ready to paste into Discord, grouped into Everyone, Followers, Subscribers, VIPs, Mods and Broadcaster. It includes the built-in commands from every tab and your own commands from the Commands tab.</p>'
       + '<p>Pick <strong>Only commands that are switched on</strong> to leave out tools turned off under Tool Availability and commands you have switched off, or <strong>All commands</strong> to list everything.</p>'
@@ -930,6 +946,7 @@ async function boot(){
   // toggles AND no saved sidebar layout. Apply both now that settings are in.
   applySavedTabLayout();
   refreshDisabledBanner();
+  try{ initOverlaySwitch(); }catch(e){ slog('boot', 'overlay switch failed: ' + e); }
   await initTab('wheel', initWheel);
   await initTab('giveaway', initGiveaway);
   await initTab('timers', initTimers);

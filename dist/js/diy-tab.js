@@ -13,7 +13,11 @@ function widgets() {
   if (!Array.isArray(store.diy.widgets)) store.diy.widgets = [];
   return store.diy.widgets;
 }
-function persist() { return invoke('save_diy', { data: store.diy }); }
+function persist() {
+  // The Master Overlay tab lists each widget so it can have its own box.
+  window.dispatchEvent(new CustomEvent('spark-parts-changed', { detail: { tool: 'diy' } }));
+  return invoke('save_diy', { data: store.diy });
+}
 
 function overlayBase() {
   const any = (store.overlayUrls && (store.overlayUrls.chat || store.overlayUrls.counters)) || '';

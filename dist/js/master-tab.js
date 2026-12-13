@@ -3,16 +3,25 @@
 // There can be several, each with its own tools and layout and its own URL, so
 // each scene can have its own. This tab picks which tools are on the one being
 // edited and lays out their boxes on a picture of the stream (1080p, 1440p or
-// 4K). Drag a box to move it, drag its corner to resize it. Boxes snap to a
-// 10 px grid; hold Shift to place them freely. Boxes may sit partly or fully
-// past the edge of the stream; the ↺ button beside each tool brings its box
-// back on screen.
+// 4K). Drag a box to move it, drag its corner to resize it. Boxes snap to the
+// centre and edges of the stream and to the other boxes; hold Alt to place
+// them freely. With a box picked, the arrow keys move it 1 px and Shift +
+// arrow 5 px. Boxes may sit partly or fully past the edge of the stream; the
+// ↺ button beside each one brings it back on screen.
 //
-// settings.masterOverlays = [{ id, name, res, tools: { tool: true }, layouts,
-//                              order: [tool, …], pads: { tool: true } }]
-// res is '1080', '1440' or '2160'. order lists the tools front to back.
-// pads marks boxes that get extra room around them so drop shadows are not
-// cut off at the box edge.
+// Some tools come in parts that can each have a box of their own: each goal
+// bar, each counter, each chat box, each D.I.Y widget, and First Claim apart
+// from the check-in cards. Those tools are a group in the list, with a "Pick"
+// drop-down of their parts. A part's box is named "<tool>:<part id>", such as
+// "goals:<goal id>"; the plain tool name ("goals") is the box with every part
+// in it. D.I.Y widgets are "diy:<widget id>".
+//
+// settings.masterOverlays = [{ id, name, res, tools: { box: true }, layouts,
+//                              order: [row, …], pads: { box: true } }]
+// res is '1080', '1440' or '2160'. order lists the rows of the tool list front
+// to back: a tool's id, or a group's id for all of its boxes together. pads
+// marks boxes that get extra room around them so drop shadows are not cut off
+// at the box edge.
 // The first one has the id "main" and the plain master URL, which is the
 // address older setups already use; the others add ?id=<id>. Every change goes
 // to the overlay server, which pushes it live to each open Master page.
@@ -22,9 +31,12 @@
 import { store, MASTER_TOOL_DEFS, masterTools } from './store.js';
 import { $, esc, flash } from './utils.js';
 import { uiConfirm, uiPrompt } from './ui.js';
+import { overlayHidden, setOverlayHidden } from './overlay-switch.js';
 
 const { invoke } = window.__TAURI__.core;
-const GRID = 10, MIN_W = 40, MIN_H = 40;
+const MIN_W = 40, MIN_H = 40;
+// How close, in screen pixels, an edge has to come to a line to snap to it.
+const SNAP_PX = 8;
 // Extra room, in stream pixels, on every side of a box that has room for
 // shadows turned on. The Master page uses the same number.
 const PAD = 60;
@@ -42,7 +54,7 @@ function dims(o){ const r = resOf(o); return { W:r.w, H:r.h }; }
 const GRIP_SVG = '<svg width="12" height="16" viewBox="0 0 12 16" fill="currentColor"><circle cx="3" cy="3" r="1.4"/><circle cx="9" cy="3" r="1.4"/><circle cx="3" cy="8" r="1.4"/><circle cx="9" cy="8" r="1.4"/><circle cx="3" cy="13" r="1.4"/><circle cx="9" cy="13" r="1.4"/></svg>';
 
 // Starting spots on a 1920 × 1080 stream, the same ones the Master page uses.
-// Bigger streams scale them up.
+// Bigger streams scale them up. A part starts where its tool does.
 const DEFAULTS = {
   wheel:      { x:0,    y:0,   w:600, h:600 },
   giveaway:   { x:0,    y:0,   w:600, h:600 },
@@ -55,36 +67,114 @@ const DEFAULTS = {
   chat:       { x:20,   y:440, w:460, h:600 },
   counters:   { x:1480, y:20,  w:420, h:420 },
   srqueue:    { x:1440, y:760, w:460, h:300 },
+  credits:    { x:0,    y:0,   w:1920, h:1080 },
 };
 const DIY_DEFAULT = { x:750, y:330, w:420, h:420 };
+function baseOf(tool){ return String(tool).split(':')[0]; }
 function defaultFor(tool, o){
-  const b = DEFAULTS[tool] || DIY_DEFAULT;
+  const b = DEFAULTS[tool] || DEFAULTS[baseOf(tool)] || DIY_DEFAULT;
   const k = resOf(o).w / 1920;
   return { x:Math.round(b.x * k), y:Math.round(b.y * k), w:Math.round(b.w * k), h:Math.round(b.h * k) };
 }
 
-// The tools a Master Overlay can hold: the fixed list plus each D.I.Y widget,
-// named "diy:<widget id>".
-function toolDefs(){
-  const widgets = (store.diy && Array.isArray(store.diy.widgets)) ? store.diy.widgets : [];
-  return MASTER_TOOL_DEFS.concat(widgets.map(w => ({ id:'diy:' + w.id, label:'D.I.Y: ' + (w.name || 'Widget') })));
+// ── What can go on a Master Overlay ──────────────────────────────────────────
+
+function listOf(obj, key){ return (obj && Array.isArray(obj[key])) ? obj[key] : []; }
+function mainChatName(){ return ((store.chat && store.chat.mainBoxName) || '').trim() || 'Main chat'; }
+
+// Tools that come in parts. all is the box with every part in it, if the
+// tool has one; parts() lists the boxes for one part each.
+const GROUPS = [
+  { id:'goals', label:'Goals',
+    all:() => ({ key:'goals', label:'All goals in one box' }),
+    parts:() => listOf(store.goals, 'bars').map(b => ({ key:'goals:' + b.id, label:b.name || 'Goal' })),
+    empty:'No goals yet. Add them in the Goals tab.' },
+  { id:'checkins', label:'Check-ins',
+    all:() => ({ key:'checkins', label:'First Claim and check-ins together' }),
+    parts:() => [{ key:'checkins:first', label:'First Claim' }, { key:'checkins:queue', label:'Check-in cards' }] },
+  { id:'chat', label:'Chat',
+    all:() => ({ key:'chat', label:mainChatName() }),
+    parts:() => listOf(store.chat, 'boxes').map(b => ({ key:'chat:' + b.id, label:b.name || 'Chat box' })),
+    note:'Make more chat boxes, each with its own look, in the Chat tab.' },
+  { id:'counters', label:'Counters',
+    all:() => ({ key:'counters', label:'All counters in one box' }),
+    parts:() => listOf(store.counters, 'counters').map(c => ({ key:'counters:' + c.id, label:c.name || 'Counter' })),
+    empty:'No counters yet. Add them in the Counters tab.' },
+  { id:'diy', label:'D.I.Y widgets',
+    all:() => null,
+    parts:() => listOf(store.diy, 'widgets').map(w => ({ key:'diy:' + w.id, label:w.name || 'Widget' })),
+    empty:'No widgets yet. Make one in the D.I.Y tab.' },
+];
+const GROUP_IDS = new Set(GROUPS.map(g => g.id));
+
+// Tools with one box each.
+function singles(){ return MASTER_TOOL_DEFS.filter(t => !GROUP_IDS.has(t.id)); }
+
+// Every box in a group, the "all" one first.
+function groupBoxes(g){
+  const a = g.all();
+  const list = a ? [a] : [];
+  return list.concat(g.parts()).map(p => ({ id:p.key, label:p.label, tag:g.label + ': ' + p.label, group:g.id }));
 }
+
+// The rows of the tool list: single tools and groups.
+function rowDefs(){
+  return singles().map(t => ({ id:t.id, label:t.label, kind:'single' }))
+    .concat(GROUPS.map(g => ({ id:g.id, label:g.label, kind:'group', g })));
+}
+
+// Rows front to back. A row not yet in the saved order keeps its usual place
+// after the ones that are. An order can also name boxes ("diy:<id>",
+// "goals"); a group then takes the place of the first of its boxes.
+function orderedRows(o){
+  const rows = rowDefs();
+  const ord = Array.isArray(o.order) ? o.order : [];
+  const rank = r => {
+    let i = ord.indexOf(r.id);
+    if(r.kind === 'group'){
+      ord.forEach((k, j) => { if(baseOf(k) === r.id && (i < 0 || j < i)) i = j; });
+    }
+    return i < 0 ? ord.length + rows.indexOf(r) : i;
+  };
+  return rows.slice().sort((a, b) => rank(a) - rank(b));
+}
+
+// Every box, front to back.
+function boxDefs(o){
+  const out = [];
+  orderedRows(o).forEach(r => {
+    if(r.kind === 'single') out.push({ id:r.id, label:r.label, tag:r.label });
+    else groupBoxes(r.g).forEach(b => out.push(b));
+  });
+  return out;
+}
+function toolDefs(){ return boxDefs(cur()); }
+
 function withParam(u, k, v){ return u + (u.includes('?') ? '&' : '?') + k + '=' + encodeURIComponent(v); }
+const PART_PARAM = { goals:'only', counters:'only', chat:'box', checkins:'part' };
 function toolUrl(tool){
   const urls = store.overlayUrls || {};
   if(tool.startsWith('diy:')){
     const base = String(urls.master || '').replace(/\/$/, '');
     return base ? base + '/diy?id=' + encodeURIComponent(tool.slice(4)) : '';
   }
+  const i = tool.indexOf(':');
+  if(i > 0){
+    const t = tool.slice(0, i), part = tool.slice(i + 1);
+    const base = urls[t] || '';
+    return base && PART_PARAM[t] ? withParam(base, PART_PARAM[t], part) : '';
+  }
   return urls[tool] || '';
 }
 
 const SEL_KEY = 'spark_master_sel';
+const GRID_KEY = 'spark_master_grid';
 
 let selected = '';
 let scale = 1;
 let visible = false;
 let loadedKey = '';
+const openGroups = new Set();
 
 // ── The list of Master Overlays ──────────────────────────────────────────────
 
@@ -123,16 +213,8 @@ function toolsOf(o){ if(!o.tools || typeof o.tools !== 'object') o.tools = {}; r
 function padsOf(o){ if(!o.pads || typeof o.pads !== 'object') o.pads = {}; return o.pads; }
 function hasLayout(o){ return !!(o.layouts && typeof o.layouts === 'object' && Object.keys(o.layouts).length); }
 
-// Every tool, front to back. Tools not yet placed in the saved order keep
-// their usual place after the ones that are.
-function orderedDefs(o){
-  const defs = toolDefs();
-  const ord = Array.isArray(o.order) ? o.order : [];
-  const rank = t => { const i = ord.indexOf(t.id); return i < 0 ? ord.length + defs.indexOf(t) : i; };
-  return defs.slice().sort((a, b) => rank(a) - rank(b));
-}
 function zOf(tool, o){
-  const list = orderedDefs(o);
+  const list = boxDefs(o);
   const i = list.findIndex(t => t.id === tool);
   return i < 0 ? 1 : list.length - i;
 }
@@ -147,8 +229,9 @@ function boxOf(tool, o){
   const b = src[tool] || defaultFor(tool, o);
   return { x:+b.x || 0, y:+b.y || 0, w:+b.w || 300, h:+b.h || 200 };
 }
-function shown(){ const mt = toolsOf(cur()); return orderedDefs(cur()).filter(t => mt[t.id] === true); }
-function labelOf(tool){ return (toolDefs().find(t => t.id === tool) || {}).label || tool; }
+function shown(){ const mt = toolsOf(cur()); return toolDefs().filter(t => mt[t.id] === true); }
+function tagOf(tool){ return (toolDefs().find(t => t.id === tool) || {}).tag || tool; }
+function isHidden(tool){ return overlayHidden(baseOf(tool)); }
 
 // A box can sit past the edge of the stream, as far as one box-width or
 // box-height out.
@@ -172,19 +255,24 @@ function isOff(b, o){
 // own defaults for a tool switched on later.
 function fullLayout(o){
   const all = {};
-  toolDefs().forEach(t => { all[t.id] = boxOf(t.id, o); });
+  boxDefs(o).forEach(t => { all[t.id] = boxOf(t.id, o); });
   return all;
 }
 
 // Sends every Master Overlay to the server. The first one goes without a
-// layout until it has one, so its page keeps its own (see the top).
+// layout until it has one, so its page keeps its own (see the top). A box
+// whose part is gone (a deleted goal, chat box or widget) is left out.
 function push(){
   const sets = {};
   overlays().forEach(o => {
+    const defs = boxDefs(o);
+    const known = new Set(defs.map(t => t.id));
+    const tools = {};
+    Object.keys(toolsOf(o)).forEach(k => { if(o.tools[k] === true && known.has(k)) tools[k] = true; });
     sets[o.id] = {
-      tools: { ...toolsOf(o) },
+      tools,
       layouts: hasLayout(o) ? fullLayout(o) : null,
-      order: orderedDefs(o).map(t => t.id),
+      order: defs.map(t => t.id),
       pads: { ...padsOf(o) },
     };
   });
@@ -216,7 +304,7 @@ async function addOverlay(copyFrom){
     res: copyFrom ? copyFrom.res : undefined,
     tools: copyFrom ? { ...toolsOf(copyFrom) } : {},
     layouts: copyFrom ? fullLayout(copyFrom) : undefined,
-    order: copyFrom ? orderedDefs(copyFrom).map(t => t.id) : undefined,
+    order: copyFrom ? orderedRows(copyFrom).map(r => r.id) : undefined,
     pads: copyFrom ? { ...padsOf(copyFrom) } : {},
   };
   list.push(o);
@@ -257,7 +345,70 @@ function setRes(key){
   buildLeft(); paintStage(); save();
 }
 
+// A box ticked on for the first time can land exactly on top of another box
+// of its tool. It is moved down a little so both can be seen and grabbed.
+function nudgeIfStacked(tool){
+  const o = cur();
+  const b = boxOf(tool, o);
+  const same = shown().some(t => {
+    if(t.id === tool || baseOf(t.id) !== baseOf(tool)) return false;
+    const c = boxOf(t.id, o);
+    return c.x === b.x && c.y === b.y && c.w === b.w && c.h === b.h;
+  });
+  if(!same) return;
+  const step = Math.round(40 * resOf(o).w / 1920);
+  const { H } = dims(o);
+  const y = b.y + b.h + step <= H ? b.y + step : b.y - step;
+  layouts()[tool] = clampBox({ ...b, x:b.x + step, y }, o);
+  save();
+}
+
 // ── Left column ──────────────────────────────────────────────────────────────
+
+function offPill(base){
+  if(!overlayHidden(base)) return '';
+  return `<button type="button" class="ms-offpill" data-unhide="${esc(base)}" title="This overlay is switched off on stream. Click to switch it back on.">Off on stream</button>`;
+}
+
+function boxRowHtml(t, on, sub){
+  return `<div class="ms-row${sub ? ' ms-sub' : ''}${t.id === selected ? ' sel' : ''}" data-id="${esc(t.id)}">
+    <input type="checkbox" class="ms-en" data-id="${esc(t.id)}"${on ? ' checked' : ''} aria-label="Show ${esc(t.tag || t.label)}">
+    <button type="button" class="ms-name" data-id="${esc(t.id)}"${on ? '' : ' disabled'}>${esc(t.label)}</button>
+    <button type="button" class="btn-sm btn-ghost ms-home" data-id="${esc(t.id)}" title="Bring this box back on screen"${on ? '' : ' disabled'}>↺</button>
+  </div>`;
+}
+
+function rowItemHtml(r, mt){
+  if(r.kind === 'single'){
+    const on = mt[r.id] === true;
+    return `<div class="ms-item" data-row="${esc(r.id)}">
+      <div class="ms-row${r.id === selected ? ' sel' : ''}" data-id="${esc(r.id)}">
+        <span class="cmd-grip ms-grip" title="Drag to move in front or behind" aria-hidden="true">${GRIP_SVG}</span>
+        <input type="checkbox" class="ms-en" data-id="${esc(r.id)}"${on ? ' checked' : ''} aria-label="Show ${esc(r.label)}">
+        <button type="button" class="ms-name" data-id="${esc(r.id)}"${on ? '' : ' disabled'}>${esc(r.label)}</button>
+        ${offPill(r.id)}
+        <button type="button" class="btn-sm btn-ghost ms-home" data-id="${esc(r.id)}" title="Bring this box back on screen"${on ? '' : ' disabled'}>↺</button>
+      </div>
+    </div>`;
+  }
+  const g = r.g;
+  const boxes = groupBoxes(g);
+  const onCount = boxes.filter(b => mt[b.id] === true).length;
+  const open = openGroups.has(g.id);
+  const list = open ? boxes : boxes.filter(b => mt[b.id] === true);
+  let kids = list.map(b => boxRowHtml(b, mt[b.id] === true, true)).join('');
+  if(open && !g.parts().length && g.empty) kids += `<div class="hint ms-sub" style="margin:2px 0 4px">${esc(g.empty)}</div>`;
+  if(open && g.note) kids += `<div class="hint ms-sub" style="margin:2px 0 4px">${esc(g.note)}</div>`;
+  return `<div class="ms-item" data-row="${esc(g.id)}">
+    <div class="ms-row ms-grp">
+      <span class="cmd-grip ms-grip" title="Drag to move in front or behind" aria-hidden="true">${GRIP_SVG}</span>
+      <button type="button" class="ms-gname" data-grp="${esc(g.id)}" aria-expanded="${open}">${esc(g.label)} <span class="ms-count">${onCount ? onCount + ' shown' : 'none shown'}</span></button>
+      ${offPill(g.id)}
+      <button type="button" class="btn-sm btn-ghost ms-pickbtn" data-grp="${esc(g.id)}" aria-expanded="${open}">${open ? 'Done ▴' : 'Pick ▾'}</button>
+    </div>
+    ${kids ? `<div class="ms-kids">${kids}</div>` : ''}
+  </div>`;
+}
 
 function buildLeft(){
   const el = $('masterLeft'); if(!el) return;
@@ -287,19 +438,11 @@ function buildLeft(){
   </section>
   <section class="card">
     <h2>Tools on ${esc(o.name)}</h2>
-    <div class="hint" style="margin:0 0 8px">Tick a tool to put its box on the picture. Drag the grip to change which box sits in front: the top of the list is in front. Click a name to pick its box. ↺ brings a box back on screen if it is lost past the edge.</div>
+    <div class="hint" style="margin:0 0 8px">Tick a tool to put its box on the picture. Goals, Check-ins, Chat, Counters and D.I.Y widgets come in parts: click <strong>Pick</strong> to choose which ones get a box, so each can sit in its own spot. Drag the grip to change which box sits in front: the top of the list is in front. Click a name to pick its box. ↺ brings a box back on screen if it is lost past the edge.</div>
     <div class="ms-tools" id="msTools">
-      ${orderedDefs(o).map(t => {
-        const on = mt[t.id] === true;
-        return `<div class="ms-row${t.id === selected ? ' sel' : ''}" data-id="${esc(t.id)}">
-          <span class="cmd-grip ms-grip" title="Drag to move in front or behind" aria-hidden="true">${GRIP_SVG}</span>
-          <input type="checkbox" class="ms-en" data-id="${esc(t.id)}"${on ? ' checked' : ''} aria-label="Show ${esc(t.label)}">
-          <button type="button" class="ms-name" data-id="${esc(t.id)}"${on ? '' : ' disabled'}>${esc(t.label)}</button>
-          <button type="button" class="btn-sm btn-ghost ms-home" data-id="${esc(t.id)}" title="Bring this box back on screen"${on ? '' : ' disabled'}>↺</button>
-        </div>`;
-      }).join('')}
+      ${orderedRows(o).map(row => rowItemHtml(row, mt)).join('')}
     </div>
-    <div class="hint" style="margin-top:8px">Credits and the Commands popup have their own URLs only.</div>
+    <div class="hint" style="margin-top:8px">The Commands popup has its own URL only. "Off on stream" means the overlay is switched off in Settings or by chat; click it to switch it back on.</div>
   </section>
   <section class="card" id="msBoxCard"></section>
   <section class="card">
@@ -319,10 +462,11 @@ function buildLeft(){
   $('msRes').addEventListener('change', e => setRes(e.target.value));
 
   el.querySelectorAll('input.ms-en').forEach(cb => cb.addEventListener('change', () => {
-    toolsOf(cur())[cb.dataset.id] = cb.checked;
+    const id = cb.dataset.id;
+    toolsOf(cur())[id] = cb.checked;
     saveList();
-    if(cb.checked) selected = cb.dataset.id;
-    else if(selected === cb.dataset.id) selected = '';
+    if(cb.checked){ selected = id; nudgeIfStacked(id); }
+    else if(selected === id) selected = '';
     buildLeft(); paintStage();
   }));
   el.querySelectorAll('.ms-name').forEach(b => b.addEventListener('click', () => {
@@ -333,6 +477,12 @@ function buildLeft(){
     layouts()[t] = onScreen(boxOf(t), cur());
     selected = t; markSelected(); paintBoxCard(); paintStage(); save();
   }));
+  el.querySelectorAll('[data-grp]').forEach(b => b.addEventListener('click', () => {
+    const g = b.dataset.grp;
+    if(openGroups.has(g)) openGroups.delete(g); else openGroups.add(g);
+    buildLeft();
+  }));
+  el.querySelectorAll('[data-unhide]').forEach(b => b.addEventListener('click', () => setOverlayHidden(b.dataset.unhide, false)));
   wireToolDrag();
 
   const url = urlOf(o);
@@ -343,26 +493,27 @@ function buildLeft(){
 }
 
 function markSelected(){
-  document.querySelectorAll('#msTools .ms-row').forEach(row => row.classList.toggle('sel', row.dataset.id === selected));
+  document.querySelectorAll('#msTools .ms-row[data-id]').forEach(row => row.classList.toggle('sel', row.dataset.id === selected));
 }
 
 // Rows are dragged by their grip, the same way as command actions. A line
 // shows where the row will land; the new order sets which box is in front.
+// A group moves with all of its boxes.
 function wireToolDrag(){
   const box = $('msTools'); if(!box) return;
   box.querySelectorAll('.ms-grip').forEach(grip => grip.addEventListener('mousedown', e => {
     if(e.button !== 0) return;
     e.preventDefault();
-    const row = grip.closest('.ms-row');
-    const rows = Array.from(box.querySelectorAll(':scope > .ms-row'));
-    const from = rows.indexOf(row);
-    const rect = row.getBoundingClientRect();
+    const item = grip.closest('.ms-item');
+    const items = Array.from(box.querySelectorAll(':scope > .ms-item'));
+    const from = items.indexOf(item);
+    const rect = item.getBoundingClientRect();
     const offY = e.clientY - rect.top;
-    const ghost = row.cloneNode(true);
+    const ghost = item.cloneNode(true);
     ghost.classList.add('cmd-ghost');
     ghost.style.cssText += `;position:fixed;left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;pointer-events:none;z-index:9999`;
     document.body.appendChild(ghost);
-    row.classList.add('cmd-dragging');
+    item.classList.add('cmd-dragging');
     const line = document.createElement('div');
     line.className = 'cmd-drop ms-drop';
     let to = from;
@@ -377,18 +528,18 @@ function wireToolDrag(){
         else if(ev.clientY > sr.bottom - 50) scroller.scrollTop += 14;
       }
       let idx = 0;
-      rows.forEach((rw, k) => { const r = rw.getBoundingClientRect(); if(ev.clientY > r.top + r.height / 2) idx = k + 1; });
+      items.forEach((it, k) => { const r = it.getBoundingClientRect(); if(ev.clientY > r.top + r.height / 2) idx = k + 1; });
       to = idx;
-      box.insertBefore(line, rows[idx] || null);
+      box.insertBefore(line, items[idx] || null);
     };
     const onUp = () => {
       document.removeEventListener('mousemove', onMove);
       document.removeEventListener('mouseup', onUp);
       ghost.remove(); line.remove();
-      row.classList.remove('cmd-dragging');
+      item.classList.remove('cmd-dragging');
       const dest = to > from ? to - 1 : to;
       if(dest !== from){
-        const ids = rows.map(r => r.dataset.id);
+        const ids = items.map(it => it.dataset.row);
         ids.splice(dest, 0, ids.splice(from, 1)[0]);
         cur().order = ids;
         saveList(); buildLeft(); paintStage();
@@ -399,13 +550,15 @@ function wireToolDrag(){
   }));
 }
 
+const MOVE_HINT = 'Drag a box to move it; the corner resizes it. Boxes snap to the centre and edges of the stream and to other boxes: hold Alt to place them freely. With a box picked, the arrow keys move it 1 px, or 5 px with Shift held.';
+
 function paintBoxCard(){
   const card = $('msBoxCard'); if(!card) return;
   const o = cur();
   const { W, H } = dims(o);
   if(!selected || toolsOf(o)[selected] !== true){
     card.innerHTML = `<h2>Box position</h2>
-      <div class="hint" style="margin:0">Click a box on the picture, or its name in the list, to move it by the numbers here. Or drag it: the corner resizes it. Boxes snap to a 10 px grid; hold Shift to place them freely.</div>
+      <div class="hint" style="margin:0">Click a box on the picture, or its name in the list, to move it by the numbers here. ${MOVE_HINT}</div>
       <button type="button" class="btn-sm btn-ghost mt" id="msResetAll">Put every box back where it started</button>`;
     $('msResetAll').addEventListener('click', resetAll);
     return;
@@ -413,11 +566,15 @@ function paintBoxCard(){
   const b = boxOf(selected);
   const lim = { x:[-b.w, W], y:[-b.h, H], w:[MIN_W, W], h:[MIN_H, H] };
   const field = (k, label) => `<div><label for="msBox_${k}">${label}</label><input type="number" id="msBox_${k}" data-k="${k}" value="${b[k]}" min="${lim[k][0]}" max="${lim[k][1]}"></div>`;
-  card.innerHTML = `<h2>${esc(labelOf(selected))} box</h2>
+  card.innerHTML = `<h2>${esc(tagOf(selected))} box</h2>
     <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px">
       ${field('x', 'Left')}${field('y', 'Top')}${field('w', 'Width')}${field('h', 'Height')}
     </div>
-    <div class="hint">In pixels on the ${W} × ${H} stream. Left and Top can go below 0 or past the edge to push the box partly off screen.</div>
+    <div class="hint">In pixels on the ${W} × ${H} stream. Left and Top can go below 0 or past the edge to push the box partly off screen. ${MOVE_HINT}</div>
+    <div class="row mt" style="gap:8px;flex-wrap:wrap">
+      <button type="button" class="btn-sm btn-ghost" id="msCentreH">Centre left to right</button>
+      <button type="button" class="btn-sm btn-ghost" id="msCentreV">Centre top to bottom</button>
+    </div>
     <label class="checkrow" style="margin:10px 0 0"><input type="checkbox" id="msPad"${padsOf(o)[selected] ? ' checked' : ''}> Leave room for shadows</label>
     <div class="hint">Gives the box ${PAD} px of extra room on every side, so a drop shadow is not cut off at the edge. If anything spills out that should not, turn it off.</div>
     <div class="row mt" style="gap:8px;flex-wrap:wrap">
@@ -436,12 +593,28 @@ function paintBoxCard(){
     inp.addEventListener('input', apply);
     inp.addEventListener('blur', () => { inp.value = boxOf(selected)[inp.dataset.k]; });
   });
+  $('msCentreH').addEventListener('click', () => {
+    const now = boxOf(selected);
+    layouts()[selected] = clampBox({ ...now, x:(W - now.w) / 2 });
+    paintStage(); syncBoxFields(); save();
+  });
+  $('msCentreV').addEventListener('click', () => {
+    const now = boxOf(selected);
+    layouts()[selected] = clampBox({ ...now, y:(H - now.h) / 2 });
+    paintStage(); syncBoxFields(); save();
+  });
   $('msPad').addEventListener('change', e => {
     padsOf(cur())[selected] = e.target.checked;
     saveList(); paintStage();
   });
   $('msResetOne').addEventListener('click', () => { layouts()[selected] = defaultFor(selected); paintBoxCard(); paintStage(); save(); });
   $('msResetAll').addEventListener('click', resetAll);
+}
+
+function syncBoxFields(){
+  if(!selected) return;
+  const b = boxOf(selected);
+  ['x','y','w','h'].forEach(k => { const i = $('msBox_' + k); if(i) i.value = b[k]; });
 }
 
 function resetAll(){
@@ -452,6 +625,39 @@ function resetAll(){
 }
 
 // ── Layout picture ───────────────────────────────────────────────────────────
+
+function gridOn(){
+  try{ return localStorage.getItem(GRID_KEY) === '1'; }catch(e){ return false; }
+}
+
+// Centre lines across the stream, with fainter lines at the thirds.
+function paintGrid(){
+  const screen = $('msScreen'); if(!screen) return;
+  let g = $('msGrid');
+  if(!gridOn()){ if(g) g.remove(); return; }
+  if(!g){
+    g = document.createElement('div');
+    g.id = 'msGrid';
+    g.setAttribute('aria-hidden', 'true');
+    g.innerHTML = '<i class="ms-gl v third" style="left:33.333%"></i><i class="ms-gl v third" style="left:66.667%"></i>'
+      + '<i class="ms-gl h third" style="top:33.333%"></i><i class="ms-gl h third" style="top:66.667%"></i>'
+      + '<i class="ms-gl v mid" style="left:50%"></i><i class="ms-gl h mid" style="top:50%"></i>';
+    screen.appendChild(g);
+  }
+}
+
+function wireStageBar(){
+  const bar = document.querySelector('#pane-master .stg-bar');
+  if(!bar || $('msGridToggle')) return;
+  const lab = document.createElement('label');
+  lab.className = 'checkrow ms-gridtoggle';
+  lab.innerHTML = `<input type="checkbox" id="msGridToggle"${gridOn() ? ' checked' : ''}> Centre lines`;
+  bar.appendChild(lab);
+  $('msGridToggle').addEventListener('change', e => {
+    try{ localStorage.setItem(GRID_KEY, e.target.checked ? '1' : '0'); }catch(err){}
+    paintGrid();
+  });
+}
 
 function paintStage(){
   const area = $('msArea'), screen = $('msScreen'); if(!area || !screen) return;
@@ -469,8 +675,8 @@ function paintStage(){
       const box = document.createElement('div');
       box.className = 'ms-box';
       box.dataset.tool = tool;
-      box.innerHTML = `<div class="ms-frame"><iframe tabindex="-1" title="${esc(labelOf(tool))} preview"></iframe></div>
-        <span class="ms-tag">${esc(labelOf(tool))}</span>
+      box.innerHTML = `<div class="ms-frame"><iframe tabindex="-1" title="${esc(tagOf(tool))} preview"></iframe></div>
+        <span class="ms-tag"></span>
         <span class="ms-size" data-size="1" title="Drag to resize"></span>`;
       screen.appendChild(box);
       box.addEventListener('mousedown', startDrag);
@@ -478,6 +684,7 @@ function paintStage(){
   }
   const empty = $('msEmpty');
   if(empty) empty.style.display = shown().length ? 'none' : '';
+  paintGrid();
 
   const aw = area.clientWidth - GUTTER * 2, ah = area.clientHeight - GUTTER * 2;
   if(aw <= 0 || ah <= 0) return;
@@ -490,6 +697,7 @@ function paintStage(){
     const tool = box.dataset.tool;
     const b = boxOf(tool);
     const p = pads[tool] ? PAD : 0;
+    const hid = isHidden(tool);
     box.style.left = (b.x * scale) + 'px';
     box.style.top = (b.y * scale) + 'px';
     box.style.width = (b.w * scale) + 'px';
@@ -497,6 +705,10 @@ function paintStage(){
     box.style.zIndex = String(zOf(tool, o));
     box.classList.toggle('on', tool === selected);
     box.classList.toggle('off', isOff(b, o));
+    box.classList.toggle('hid', hid);
+    const tag = box.querySelector('.ms-tag');
+    const text = tagOf(tool) + (hid ? ' · off on stream' : '');
+    if(tag.textContent !== text) tag.textContent = text;
     const fr = box.querySelector('.ms-frame');
     fr.style.left = (-p * scale) + 'px';
     fr.style.top = (-p * scale) + 'px';
@@ -510,6 +722,47 @@ function paintStage(){
   });
 }
 
+// ── Snapping ─────────────────────────────────────────────────────────────────
+// Lines a moving edge can snap to: the stream's edges and centre, and the
+// edges and centre of every other box on the picture.
+function snapLines(except){
+  const { W, H } = dims(cur());
+  const xs = [0, W / 2, W], ys = [0, H / 2, H];
+  shown().forEach(t => {
+    if(t.id === except) return;
+    const b = boxOf(t.id);
+    xs.push(b.x, b.x + b.w / 2, b.x + b.w);
+    ys.push(b.y, b.y + b.h / 2, b.y + b.h);
+  });
+  return { xs, ys };
+}
+// The smallest move that puts one of the points on one of the lines, if any
+// is within reach.
+function nearest(points, lines, reach){
+  let best = null;
+  points.forEach(p => lines.forEach(l => {
+    const d = l - p;
+    if(Math.abs(d) <= reach && (!best || Math.abs(d) < Math.abs(best.d))) best = { d, line:l };
+  }));
+  return best;
+}
+function showGuides(gx, gy){
+  const screen = $('msScreen'); if(!screen) return;
+  screen.querySelectorAll('.ms-guide').forEach(n => n.remove());
+  if(gx != null){
+    const v = document.createElement('i');
+    v.className = 'ms-guide v';
+    v.style.left = (gx * scale) + 'px';
+    screen.appendChild(v);
+  }
+  if(gy != null){
+    const h = document.createElement('i');
+    h.className = 'ms-guide h';
+    h.style.top = (gy * scale) + 'px';
+    screen.appendChild(h);
+  }
+}
+
 function startDrag(e){
   if(e.button !== 0) return;
   e.preventDefault();
@@ -519,28 +772,71 @@ function startDrag(e){
   if(selected !== tool){ selected = tool; markSelected(); paintBoxCard(); }
   const start = boxOf(tool);
   const sx = e.clientX, sy = e.clientY;
+  const lines = snapLines(tool);
   document.body.classList.add('ms-dragging');
   box.classList.add('on');
   const onMove = ev => {
     const dx = (ev.clientX - sx) / scale, dy = (ev.clientY - sy) / scale;
-    const snap = v => ev.shiftKey ? v : Math.round(v / GRID) * GRID;
-    const next = resizing
-      ? { x:start.x, y:start.y, w:snap(start.w + dx), h:snap(start.h + dy) }
-      : { x:snap(start.x + dx), y:snap(start.y + dy), w:start.w, h:start.h };
+    const reach = SNAP_PX / scale;
+    const free = ev.altKey;
+    let gx = null, gy = null;
+    let next;
+    if(resizing){
+      let r = start.x + start.w + dx, btm = start.y + start.h + dy;
+      if(!free){
+        const sxr = nearest([r], lines.xs, reach);
+        if(sxr){ r += sxr.d; gx = sxr.line; }
+        const syb = nearest([btm], lines.ys, reach);
+        if(syb){ btm += syb.d; gy = syb.line; }
+      }
+      next = { x:start.x, y:start.y, w:r - start.x, h:btm - start.y };
+    } else {
+      let x = start.x + dx, y = start.y + dy;
+      if(!free){
+        const snx = nearest([x, x + start.w / 2, x + start.w], lines.xs, reach);
+        if(snx){ x += snx.d; gx = snx.line; }
+        const sny = nearest([y, y + start.h / 2, y + start.h], lines.ys, reach);
+        if(sny){ y += sny.d; gy = sny.line; }
+      }
+      next = { x, y, w:start.w, h:start.h };
+    }
     layouts()[tool] = clampBox(next);
     paintStage();
-    const b = layouts()[tool];
-    ['x','y','w','h'].forEach(k => { const i = $('msBox_' + k); if(i) i.value = b[k]; });
+    showGuides(gx, gy);
+    syncBoxFields();
   };
   const onUp = () => {
     document.removeEventListener('mousemove', onMove);
     document.removeEventListener('mouseup', onUp);
     document.body.classList.remove('ms-dragging');
+    showGuides(null, null);
     save();
   };
   document.addEventListener('mousemove', onMove);
   document.addEventListener('mouseup', onUp);
   paintStage();
+}
+
+// ── Arrow keys ───────────────────────────────────────────────────────────────
+// With a box picked and the tab showing, the arrow keys move it 1 px, or 5 px
+// with Shift held. Typing in a box or list keeps its own arrow keys.
+function onKey(e){
+  if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)) return;
+  if(e.ctrlKey || e.metaKey || e.altKey) return;
+  const pane = $('pane-master');
+  if(!pane || !pane.classList.contains('active')) return;
+  if(!selected || toolsOf(cur())[selected] !== true) return;
+  const t = e.target;
+  if(t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+  e.preventDefault();
+  const step = e.shiftKey ? 5 : 1;
+  const b = boxOf(selected);
+  if(e.key === 'ArrowLeft') b.x -= step;
+  else if(e.key === 'ArrowRight') b.x += step;
+  else if(e.key === 'ArrowUp') b.y -= step;
+  else b.y += step;
+  layouts()[selected] = clampBox(b);
+  paintStage(); syncBoxFields(); save();
 }
 
 // ── Boot ─────────────────────────────────────────────────────────────────────
@@ -556,6 +852,24 @@ async function adoptSeed(seed){
   paintBoxCard(); paintStage();
 }
 
+// A goal, counter, chat box or widget was added, renamed or removed. Those
+// tabs also save for other reasons, like a goal moving, so nothing is redrawn
+// unless the list of parts itself is different.
+let partsTimer = null;
+let partsKey = '';
+function partsSig(){ return GROUPS.map(g => g.parts().map(p => p.key + '=' + p.label).join('|') + '#' + ((g.all() || {}).label || '')).join('/'); }
+function partsChanged(){
+  clearTimeout(partsTimer);
+  partsTimer = setTimeout(() => {
+    const sig = partsSig();
+    if(sig === partsKey) return;
+    partsKey = sig;
+    push();
+    if(selected && !toolDefs().some(t => t.id === selected)) selected = '';
+    buildLeft(); paintStage();
+  }, 150);
+}
+
 export async function initMaster(){
   overlays();
   // The server keeps the Master Overlays in memory only, so they go to it on
@@ -568,7 +882,9 @@ export async function initMaster(){
     window.__TAURI__.event.listen('master-seed', ev => adoptSeed(ev.payload));
   }catch(e){}
 
+  partsKey = partsSig();
   buildLeft();
+  wireStageBar();
   const area = $('msArea');
   if(area){
     new ResizeObserver(paintStage).observe(area);
@@ -578,4 +894,7 @@ export async function initMaster(){
       selected = ''; markSelected(); paintBoxCard(); paintStage();
     });
   }
+  document.addEventListener('keydown', onKey);
+  window.addEventListener('spark-parts-changed', partsChanged);
+  window.addEventListener('spark-overlays-hidden', () => { buildLeft(); paintStage(); });
 }

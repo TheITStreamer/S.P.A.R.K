@@ -151,6 +151,9 @@ pub struct Shared {
     // A master page picks its own by the ?id= in its URL. Null until the tab
     // has sent them.
     pub master_sets: Mutex<Value>,
+    // Overlays switched off on stream, { tool: true }. Sent with every reply
+    // from /events so a page knows whether to show itself when it opens.
+    pub overlay_hidden: Mutex<Value>,
     // HTTP server port
     pub server_port: AtomicU64,
     // Set once at boot if the overlay server landed on a different port than
@@ -646,6 +649,23 @@ fn set_master_sets(shared: State<Shared>, sets: Value) {
     shared.push_overlay_event("master", json!({ "type": "sets", "sets": sets }));
 }
 
+// Every event channel an overlay page listens on. Each gets the change when
+// overlays are switched on or off, so pages already open update straight away.
+const OVERLAY_CHANNELS: [&str; 14] = [
+    "master", "wheel", "giveaway", "timers", "tasks", "pomodoro", "goals",
+    "checkins", "nowplaying", "srqueue", "chat", "counters", "credits", "commands",
+];
+
+// Which overlays are switched off on stream, { tool: true }. Stored so pages
+// opened later know, and pushed to every channel for pages already open.
+#[tauri::command]
+fn set_overlay_hidden(shared: State<Shared>, hidden: Value) {
+    *shared.overlay_hidden.lock().unwrap() = hidden.clone();
+    for tool in OVERLAY_CHANNELS {
+        shared.push_overlay_event(tool, json!({ "type": "overlay-hidden", "hidden": hidden }));
+    }
+}
+
 // The layout SPARK holds right now, which may have come from the master page
 // itself through /master/seed before the tab had one.
 #[tauri::command]
@@ -1129,6 +1149,7 @@ pub fn run() {
                 master_border:    Mutex::new("#ffc83d".into()),
                 master_layouts:   Mutex::new(Value::Null),
                 master_sets:      Mutex::new(Value::Null),
+                overlay_hidden:   Mutex::new(json!({})),
                 server_port: AtomicU64::new(0),
                 overlay_port_prev: Mutex::new(None),
                 twitch_running: AtomicBool::new(false),
@@ -1160,6 +1181,7 @@ pub fn run() {
             set_master_layouts,
             get_master_layouts,
             set_master_sets,
+            set_overlay_hidden,
             save_wheel, wheel_overlay_update, wheel_overlay_spin,
             save_giveaway, giveaway_overlay_update, giveaway_overlay_draw,
             save_timers, timers_overlay_update,

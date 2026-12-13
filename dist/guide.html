@@ -82,6 +82,15 @@ td:first-child{white-space:nowrap}
 .nores{display:none;color:var(--muted);padding:20px 0}
 mark{background:rgba(167,139,250,.35);color:inherit;border-radius:3px}
 
+/* Focused / Detailed switch */
+.modes{display:flex;gap:4px;padding:4px;margin:0 0 6px;border-radius:12px;background:var(--bg);border:1px solid var(--line)}
+.modes button{flex:1;font:inherit;font-size:.88rem;font-weight:700;padding:7px 0;border:0;border-radius:9px;background:transparent;color:var(--muted);cursor:pointer}
+.modes button:hover{color:var(--ink)}
+.modes button.on{background:var(--acc2);color:#fff}
+.modehint{font-size:.75rem;color:var(--muted);margin:0 6px 12px}
+body.mode-focused .v-detailed{display:none}
+body.mode-detailed .v-focused{display:none}
+
 @media (max-width:800px){
   .wrap{grid-template-columns:1fr}
   nav{position:static;height:auto}
@@ -89,10 +98,15 @@ mark{background:rgba(167,139,250,.35);color:inherit;border-radius:3px}
 }
 </style>
 </head>
-<body>
+<body class="mode-focused">
 <div class="wrap">
 <nav id="nav">
   <div class="brand">⚡ <span>SPARK</span> Guide</div>
+  <div class="modes" role="group" aria-label="How much to show">
+    <button type="button" data-mode="focused" class="on" aria-pressed="true">Focused</button>
+    <button type="button" data-mode="detailed" aria-pressed="false">Detailed</button>
+  </div>
+  <div class="modehint"><span class="v-focused">Short and to the point.</span><span class="v-detailed">Every setting, explained in full.</span></div>
   <input id="search" type="search" placeholder="Search the guide…" autocomplete="off">
   <div class="searchhint">Press <kbd>/</kbd> to search from anywhere</div>
 
@@ -128,7 +142,7 @@ mark{background:rgba(167,139,250,.35);color:inherit;border-radius:3px}
 
 <main>
 <h1>SPARK Guide</h1>
-<p class="lede">Everything SPARK does, one tab at a time. Short on purpose. Open <b>More</b> only when you need it.</p>
+<p class="lede"><span class="v-focused">Everything SPARK does, one tab at a time. Short on purpose. Open <b>More</b> only when you need it, or switch to <b>Detailed</b> at the top left for the full story.</span><span class="v-detailed">Everything SPARK does, one tab at a time, with every setting explained. Switch to <b>Focused</b> at the top left for the short version.</span></p>
 <p class="nores" id="nores">Nothing matches that. Try a shorter word.</p>
 
 <!-- ───────────────────────── START HERE ───────────────────────── -->
@@ -196,6 +210,7 @@ mark{background:rgba(167,139,250,.35);color:inherit;border-radius:3px}
     <li><b>One per tool</b>: each tab has its own URL under its preview.</li>
     <li><b>Master Overlay</b>: one browser source with many tools on it. Arrange them in the <a href="#master">Master Overlay</a> tab.</li>
   </ul>
+  <div class="tip">Using more than a few tools? Use a Master Overlay. Browsers only keep 6 connections to SPARK open at once, and a Master Overlay uses just one for all its tools.</div>
   <h3>The preview on each tab</h3>
   <ul>
     <li>Shows your real overlay on a picture of your whole stream.</li>
@@ -216,11 +231,12 @@ mark{background:rgba(167,139,250,.35);color:inherit;border-radius:3px}
 <section id="home">
   <h2><span class="ico">🏠</span>Home</h2>
   <p class="what">Your live dashboard. Opens first.</p>
+<div class="v-focused">
   <ul>
     <li><b>Live numbers</b>: viewers (stream average), followers, subs, bits. Click a number to hide it.</li>
     <li><b>Stream info</b>: title, category, uptime.</li>
     <li><b>Quick actions</b>: spin the wheel, shoutout, raid, run a 60 second ad, add a stream marker.</li>
-    <li><b>Now playing</b>: current song and the queue. ✕ removes a song. Type a name or YouTube link to add one.</li>
+    <li><b>Now playing</b>: current song and the queue. Previous, Play/Pause and Next control Pear Desktop. ✕ removes a song. Type a name or YouTube link to add one.</li>
     <li><b>Chat</b> and <b>Recent events</b>: a small chat box and what just happened.</li>
   </ul>
   <details><summary>More</summary><div>
@@ -229,12 +245,38 @@ mark{background:rgba(167,139,250,.35);color:inherit;border-radius:3px}
       <li>Raid popup checks the channel first and lets you cancel.</li>
     </ul>
   </div></details>
+</div>
+<div class="v-detailed">
+<h3>Overview</h3>
+<p>Home is the first thing you see when SPARK opens. It puts the things you check most while live on one screen, so you rarely need to jump between tabs mid-stream.</p>
+<h3>Live numbers</h3>
+<p>Viewers (the average for this stream), followers, subs and bits. Click any number to hide it if you would rather not see it while live. Click it again to bring it back.</p>
+<h3>Stream info</h3>
+<p>Your current title, category and how long you have been live.</p>
+<h3>Quick actions</h3>
+<ul>
+<li><strong>Spin</strong> presses the Wheel tab's own Spin button, so the spin, overlay, sound and chat announcement all work exactly as they do there.</li>
+<li><strong>Shoutout</strong> opens a popup that can send Twitch's own /shoutout, run your own <code>!so</code> command from the Commands tab, or both.</li>
+<li><strong>Raid</strong> checks the channel first, then starts Twitch's 90-second countdown, with a way to cancel.</li>
+<li><strong>Run ad (60s)</strong> and <strong>Stream marker</strong> do what they say. Both need you to be live.</li>
+</ul>
+<h3>Now playing</h3>
+<p>The song playing in Pear Desktop and what is queued up next.</p>
+<ul>
+<li><strong>Previous</strong>, <strong>Play/Pause</strong> and <strong>Next</strong> control Pear Desktop straight from Home. If Pear cannot be reached, a message under the card says so, so you know to check that Pear is open and its API Server plugin is on.</li>
+<li>The ✕ beside a queued song removes it. A viewer who paid with channel points gets them back.</li>
+<li>Type a song name or YouTube link in the box and click <strong>Add</strong> to queue a song yourself. As the host you skip cooldowns and per-viewer limits.</li>
+</ul>
+<h3>Chat and Recent events</h3>
+<p>A small chat box so you can keep an eye on chat, and a list of follows, subs, cheers and raids as they happen.</p>
+</div>
 </section>
 
 <!-- ───────────────────────── WHEEL ───────────────────────── -->
 <section id="wheel">
   <h2><span class="ico">🎡</span>Wheel</h2>
   <p class="what">Spin to pick something at random.</p>
+<div class="v-focused">
   <h3>Set it up</h3>
   <ol>
     <li>Type an item, click <b>Add</b>. Or paste a whole list in the bulk box.</li>
@@ -256,12 +298,35 @@ mark{background:rgba(167,139,250,.35);color:inherit;border-radius:3px}
     </ul>
   </div></details>
   <div class="tip">Wheel late in OBS? See the <b>?</b> next to OBS Overlay, or <a href="#obs">the fix here</a>.</div>
+</div>
+<div class="v-detailed">
+<h3>Overview</h3>
+<p>Spin a wheel to pick from a list. Good for viewer giveaways, game picks, or any random decision.</p>
+<h3>Setting up</h3>
+<ul>
+<li>Type an item and click <strong>Add</strong>, or paste a whole list into the bulk box.</li>
+<li><strong>Import</strong> reads a .txt file with one entry per line, or a .csv file with an entry and then a weight from 1 to 16 on each line. SPARK asks each time whether to replace your list or add to it.</li>
+<li>Drag the handle to reorder items. The + and − buttons on each item raise or lower its odds.</li>
+<li>Save lists and load them again any time from <strong>Saved Lists</strong>.</li>
+<li>Pick a colour theme or paste your own hex colours.</li>
+</ul>
+<h3>Spinning</h3>
+<ul>
+<li>Click <strong>Spin</strong> in the preview column, or link a channel point reward so viewers can spin it. <strong>Any redeem triggers spin</strong> makes every reward spin it.</li>
+<li><strong>Remove winner</strong> takes the winner off the wheel after each spin.</li>
+<li><strong>Show winner for</strong> sets how long the winner stays on the overlay.</li>
+<li>You can set a sound that plays while the wheel spins, a winner sound, and a chat message that announces the winner.</li>
+</ul>
+<h3>OBS overlay</h3>
+<p>Copy the URL under the preview and add it as a Browser Source in OBS. If the wheel shows up late in OBS but on time everywhere else, see the <strong>?</strong> next to OBS Overlay, or <a href="#obs">Overlays in OBS</a>.</p>
+</div>
 </section>
 
 <!-- ───────────────────────── GIVEAWAY ───────────────────────── -->
 <section id="giveaway">
   <h2><span class="ico">🎁</span>Giveaway</h2>
   <p class="what">Viewers type a word in chat to enter. You draw a winner.</p>
+<div class="v-focused">
   <h3>Set it up</h3>
   <ol>
     <li>Set the <b>Entry Word</b> (e.g. <code>!enter</code>).</li>
@@ -280,12 +345,34 @@ mark{background:rgba(167,139,250,.35);color:inherit;border-radius:3px}
     <tr><td><code>!word open</code> / <code>close</code></td><td>Open or close it</td><td><span class="who mod">Mods</span></td></tr>
     <tr><td><code>!draw</code></td><td>Draw a winner</td><td><span class="who mod">Mods</span></td></tr>
   </table>
+</div>
+<div class="v-detailed">
+<h3>Overview</h3>
+<p>Run keyword giveaways where viewers enter by typing a word in chat.</p>
+<h3>Setting up</h3>
+<ul>
+<li>Set the <strong>Entry Word</strong>. Viewers type this in chat to enter (for example <code>!enter</code>).</li>
+<li>Choose who can enter: subs only, followers only, or everyone.</li>
+<li>Allow multiple entries if you want, with a maximum per viewer and a cooldown between entries.</li>
+<li>Turn on chat responses to confirm entries in chat, with your own wording.</li>
+</ul>
+<h3>Running a giveaway</h3>
+<ul>
+<li>Click <strong>Open Giveaway</strong> to start taking entries.</li>
+<li>Click <strong>Close Giveaway</strong> to stop new entries.</li>
+<li>Click <strong>Draw Winner</strong> to pick a random entrant. Every winner from the session stays listed under <strong>Status</strong>, so nothing gets lost when the banner disappears.</li>
+<li>Mods can run it from chat with your entry word: <code>!word open</code>, <code>!word close</code> and <code>!draw</code>.</li>
+</ul>
+<h3>OBS overlay</h3>
+<p>Copy the URL under the preview and add it as a Browser Source in OBS to show the winner on stream.</p>
+</div>
 </section>
 
 <!-- ───────────────────────── TIMERS ───────────────────────── -->
 <section id="timers">
   <h2><span class="ico">⏱️</span>Timers</h2>
   <p class="what">Countdowns and count-ups on stream. Make them by hand, or let redeems make them.</p>
+<div class="v-focused">
   <h3>Make one by hand</h3>
   <ol>
     <li>Under <b>New Timer</b>: a name and a time (<code>mm:ss</code>, <code>h:mm:ss</code> or <code>d:h:mm:ss</code>).</li>
@@ -332,12 +419,72 @@ mark{background:rgba(167,139,250,.35);color:inherit;border-radius:3px}
     <tr><td><code>!ctm</code></td><td>Remove every timer</td><td><span class="who mod">Mods</span></td></tr>
   </table>
   <div class="tip">Use <code>all</code> instead of a number with <code>!stm</code>, <code>!ptm</code> and <code>!rtm</code>.</div>
+</div>
+<div class="v-detailed">
+<h3>Overview</h3>
+<p>Countdown or count-up timers shown on stream. Build them by hand, or have a channel point redeem create a fresh one every time it is used.</p>
+<h3>Making a timer by hand</h3>
+<ul>
+<li>Fill in <strong>New Timer</strong> with a name and a duration, then click <strong>Add Timer</strong>.</li>
+<li>Duration accepts mm:ss, h:mm:ss or d:h:mm:ss.</li>
+<li>Choose <strong>Count down</strong> or <strong>Count up</strong>.</li>
+<li>Pick a font and text colour to match your stream.</li>
+<li>Optionally set a start sound, an end sound, and an end message that appears on the overlay when the timer runs out.</li>
+<li><strong>Save as Preset</strong> keeps the setup so you can add it again later with one click.</li>
+<li><strong>Auto-resume</strong> remembers where the timer was and picks it back up when SPARK reopens.</li>
+</ul>
+<h3>Starting a timer</h3>
+<ul>
+<li>Use the Play, Pause and Reset buttons on the timer card.</li>
+<li>Link a channel point reward to a timer so redeeming it restarts that timer.</li>
+<li><strong>Any redeem starts this timer</strong> restarts it on every reward, whichever one was redeemed.</li>
+<li><strong>Only in these categories</strong> lets the timer start only while you are streaming those games.</li>
+<li><code>!timer name</code> in chat restarts a timer by its name.</li>
+</ul>
+<h3>Auto Timers</h3>
+<p>Point a channel point reward at an Auto Timer config and each redeem creates its own separate countdown, labelled with whatever the viewer typed. Useful any time you want several things tracked side by side instead of one shared timer that keeps restarting.</p>
+<p>You can have as many configs as you like, one per reward, each with its own title, duration and look. Click <strong>＋ New Auto Timer</strong> to add one, then <strong>Edit</strong> to open its settings.</p>
+<ul>
+<li><strong>Title</strong> names the config and appears as a coloured tag on every timer it creates, so you can tell which redeem made which timer.</li>
+<li>The reward must have <strong>Require viewer to enter text</strong> ticked in your Twitch dashboard. That text becomes the timer's label, so a redeem with nothing typed is ignored.</li>
+<li><strong>Duration</strong> sets how long every new timer from this config runs. They always count down.</li>
+<li><strong>Label template</strong> controls the wording. <code>{text}</code> is what the viewer typed, <code>{n}</code> is the timer number, and <code>{title}</code> is the config title.</li>
+<li><strong>When created</strong> chooses between starting straight away, or waiting at full until a mod runs <code>!stm</code>.</li>
+<li><strong>Text colour</strong> is what shows on stream. <strong>Tag colour</strong> is the marker inside SPARK that groups timers from this config.</li>
+<li><strong>Max timers from this config</strong> caps how many this reward can have running. 0 lets the overall limit be the only cap.</li>
+<li><strong>Remove once finished</strong> clears the timer about ten seconds after it hits zero, long enough for the end message to be read.</li>
+<li><strong>Test</strong> makes a sample timer so you can check the look without spending a redeem.</li>
+<li>Untick <strong>Enabled</strong> to park a config without deleting it.</li>
+</ul>
+<h3>Settings shared by every config</h3>
+<ul>
+<li><strong>Overall limit</strong> caps the total across all configs, so one busy reward cannot bury the overlay. Both this and the per-config limit need room before a new timer is made. 0 means no limit.</li>
+<li><strong>Show numbers on the overlay</strong> puts the timer number in front of each label on stream.</li>
+<li><strong>Confirm commands in chat</strong> posts a short reply when a command runs, naming the config when a limit is hit.</li>
+</ul>
+<p>If two configs point at the same reward, only the first one in the list creates a timer.</p>
+<h3>Timer numbers</h3>
+<p>Every active timer has a number, shown in gold on its card. Numbers follow the list order, so the newest timer is always last. Remove one and the rest close up, so the list always reads 1, 2, 3 with nothing missing. There is one set of numbers for the whole list, including timers you added by hand, so a number always means one timer.</p>
+<h3>Chat commands</h3>
+<p>These work for you and your mods only. Anyone else typing them is ignored with no reply.</p>
+<ul>
+<li><code>!stm n</code> starts or resumes timer n.</li>
+<li><code>!ptm n</code> pauses timer n.</li>
+<li><code>!rtm n</code> resets timer n to full and starts it again.</li>
+<li><code>!dtm n</code> removes timer n and renumbers the rest.</li>
+<li><code>!ctm</code> clears every active timer, including ones you added by hand.</li>
+<li>Use <code>all</code> instead of a number with <code>!stm</code>, <code>!ptm</code> and <code>!rtm</code> to hit every timer at once.</li>
+</ul>
+<h3>OBS overlay</h3>
+<p>Copy the URL under the preview and add it as a Browser Source in OBS. Auto timers show in the same overlay, stacked in number order. A finished timer stays for ten seconds so its end message can be read, then fades out.</p>
+</div>
 </section>
 
 <!-- ───────────────────────── TASKS ───────────────────────── -->
 <section id="tasks">
   <h2><span class="ico">✅</span>Tasks &amp; Pomodoro</h2>
   <p class="what">A shared to-do list for you and chat, plus a focus timer.</p>
+<div class="v-focused">
   <h3>Tasks</h3>
   <ul>
     <li>Type in the box at the top, press <kbd>Enter</kbd>.</li>
@@ -368,12 +515,45 @@ mark{background:rgba(167,139,250,.35);color:inherit;border-radius:3px}
     <tr><td><code>!pomo start</code></td><td>Also <code>pause</code>, <code>resume</code>, <code>skip</code>, <code>reset</code>, <code>mode name</code></td><td><span class="who mod">Mods</span></td></tr>
   </table>
   <div class="tip">Tasks and Pomodoro are two separate browser sources. Pomodoro's URL is in its own section.</div>
+</div>
+<div class="v-detailed">
+<h3>Overview</h3>
+<p>A shared to-do list for you and your viewers, plus a pomodoro focus timer. The list sits at the top of the tab: your tasks first, then each viewer's tasks under their name.</p>
+<h3>Your tasks</h3>
+<ul>
+<li>Type in the box at the top of the list and press Enter.</li>
+<li>Tick a task to mark it done. Tick it again to undo. The ✕ removes it.</li>
+<li><strong>Clear done</strong> removes every finished task.</li>
+<li>Under <strong>Rules</strong> you set how many tasks viewers, followers and subs can each add, and whether finished tasks remove themselves.</li>
+</ul>
+<h3>Chat commands</h3>
+<ul>
+<li><code>!task add text</code> adds a task.</li>
+<li><code>!task done number</code> marks one of your tasks complete.</li>
+<li><code>!task remove name</code> removes a viewer's tasks (mods only).</li>
+<li><code>!task clear</code> clears the whole list (mods only).</li>
+</ul>
+<h3>Pomodoro timer</h3>
+<p>A pomodoro is a simple focus method: work for a set time, then take a short break. After a few rounds you take a longer break.</p>
+<ul>
+<li>Open the Pomodoro section and tick <strong>Turn on the Pomodoro timer</strong>.</li>
+<li>Pick a mode like Classic 25/5 or Deep Work 50/10, or make your own with any work length, break length and number of rounds.</li>
+<li><strong>Focus task</strong> shows one of your own tasks on the overlay while you work. You need at least one task of your own in the list first.</li>
+<li>Use Pause, +5 min or Skip at any time.</li>
+<li>Mods and you can control it from chat: <code>!pomo start</code>, <code>pause</code>, <code>resume</code>, <code>skip</code>, <code>reset</code>, or <code>!pomo mode name</code>.</li>
+</ul>
+<h3>Looks</h3>
+<p>Pick a style under <strong>Overlay look</strong>: Classic, Glass, Bold, Minimal or Paper. A style changes colours, border and shape; your sizes and positions stay as they are. <strong>Customise every setting</strong> opens every colour, size and border setting. Tick <strong>Chat's tasks box looks the same as mine</strong> to style both boxes at once. The pomodoro has its own themes in its section.</p>
+<h3>OBS overlays</h3>
+<p>The task list and the pomodoro are two separate browser sources. Copy the task list URL from under the preview and the pomodoro URL from its own section, and add each one to OBS.</p>
+</div>
 </section>
 
 <!-- ───────────────────────── GOALS ───────────────────────── -->
 <section id="goals">
   <h2><span class="ico">🎯</span>Goals</h2>
   <p class="what">Animated progress bars for followers, subs, bits, or your own count.</p>
+<div class="v-focused">
   <h3>Set it up</h3>
   <ol>
     <li>Click <b>New Goal</b>. Name it, set a target.</li>
@@ -383,17 +563,44 @@ mark{background:rgba(167,139,250,.35);color:inherit;border-radius:3px}
   <ul>
     <li><b>Milestones</b>: chain targets. A big jump can clear several at once.</li>
     <li><b>Celebration</b>: a sound, and <b>Channel emotes</b> to rain your emotes when a goal is hit.</li>
+    <li><b>One goal per URL</b>: pick a goal in <b>Show</b> beside the URL under the preview, then Copy. Or give each goal its own box on the Master Overlay.</li>
   </ul>
   <table>
     <tr><th>Chat</th><th>Does</th><th>Who</th></tr>
     <tr><td><code>!goalname 5</code></td><td>Add 5 to a custom goal (goal name, no spaces)</td><td><span class="who mod">Mods</span></td></tr>
   </table>
+</div>
+<div class="v-detailed">
+<h3>Overview</h3>
+<p>Animated progress bars for followers, subs, bits, or a count you drive yourself from chat.</p>
+<h3>Making a goal</h3>
+<ul>
+<li>Click <strong>New Goal</strong>, give it a name and set a target.</li>
+<li>Pick a <strong>Source</strong>: Followers, Subscribers, Bits, or a custom <code>!command</code>.</li>
+<li>Pick a colour theme, horizontal or vertical, and where the text sits.</li>
+</ul>
+<h3>Milestones</h3>
+<p>Add several milestones to chain goals. When a target is hit the bar moves on to the next one, and one big event that clears more than one milestone moves through all of them.</p>
+<h3>Celebration</h3>
+<p>In the editor, pick a celebration sound and tick <strong>Channel emotes</strong> to rain your own emotes on the overlay when a goal is hit.</p>
+<h3>Custom goals from chat</h3>
+<p>A goal with a custom source is moved from chat by mods and you: the goal's name with no spaces, then the amount. For a goal called "Push ups", <code>!pushups 5</code> adds 5.</p>
+<h3>OBS overlay</h3>
+<p>Copy the URL under the preview and add it as a Browser Source in OBS. All your active goals show together on that URL.</p>
+<h3>Putting goals in different places</h3>
+<p>Each goal bar can sit in its own spot on screen. There are two ways:</p>
+<ul>
+<li>Pick a goal in <strong>Show</strong> beside the URL under the preview, then Copy. That URL shows only that goal, so you can add it to OBS as its own browser source.</li>
+<li>On a <a href="#master">Master Overlay</a>, click <strong>Pick</strong> beside Goals and tick each goal you want. Each one gets its own box.</li>
+</ul>
+</div>
 </section>
 
 <!-- ───────────────────────── CHECK-INS ───────────────────────── -->
 <section id="checkins">
   <h2><span class="ico">👋</span>Check-ins</h2>
   <p class="what">A popup when a viewer redeems a check-in. Once per viewer per stream.</p>
+<div class="v-focused">
   <h3>Set it up</h3>
   <ol>
     <li>Click <b>New Config</b>, pick the channel point reward.</li>
@@ -402,21 +609,56 @@ mark{background:rgba(167,139,250,.35);color:inherit;border-radius:3px}
     <li>Click <b>Test</b> to see it without spending points.</li>
   </ol>
   <ul>
-    <li><b>First Claim</b>: a separate reward. Shows who checked in first this stream. Resets when SPARK restarts.</li>
+    <li><b>First Claim</b>: a separate reward. Shows who checked in first this stream. Resets when SPARK restarts. It has its own look and animation.</li>
+    <li><b>First Claim somewhere else</b>: pick <b>First Claim only</b> or <b>Check-ins only</b> in <b>Show</b> beside the URL. Or give each its own box on the Master Overlay.</li>
     <li>Click <b>Edit</b> next to a viewer to fix their count.</li>
   </ul>
+</div>
+<div class="v-detailed">
+<h3>Overview</h3>
+<p>A popup on stream when a viewer redeems a channel point reward to check in. Each viewer can check in once per stream.</p>
+<h3>Setting up</h3>
+<ul>
+<li>Click <strong>New Config</strong> and pick the channel point reward from the list.</li>
+<li>Use <code>{name}</code> for the viewer's name and <code>{count}</code> for how many times they have checked in overall.</li>
+<li>Set the shape, animation, the side it slides in from, colours, font, how long it stays and a sound.</li>
+<li>Choose one of 9 screen spots for where the popup appears.</li>
+<li><strong>Test</strong> on any config fires a fake popup without spending channel points.</li>
+<li>Click <strong>Edit</strong> next to a viewer to fix their check-in count.</li>
+</ul>
+<h3>First Claim</h3>
+<p>First Claim uses its own separate reward. The first viewer to redeem it each stream stays on screen until you clear it, or until it hides on its own if you turn on <strong>Auto-hide after delay</strong>. It resets when SPARK restarts, or with <strong>Clear first claim</strong>.</p>
+<p>First Claim has its own look, separate from the check-in cards: shape, colours, font, size, screen spot, sound, and its own <strong>Animation</strong> and <strong>Slides in from</strong>. Click <strong>Test First Claim popup</strong> to see it.</p>
+<h3>OBS overlay</h3>
+<p>Copy the URL under the preview and add it as a Browser Source in OBS. By default it shows both First Claim and the check-in cards.</p>
+<h3>Putting First Claim somewhere else</h3>
+<p>First Claim and the check-in cards can sit in different places. There are two ways:</p>
+<ul>
+<li>Pick <strong>First Claim only</strong> or <strong>Check-ins only</strong> in <strong>Show</strong> beside the URL, then Copy, and add each as its own browser source.</li>
+<li>On a <a href="#master">Master Overlay</a>, click <strong>Pick</strong> beside Check-ins and tick <strong>First Claim</strong> and <strong>Check-in cards</strong>. Each gets its own box.</li>
+</ul>
+<p>When a URL shows only one part, it sits right at the edge of its box instead of 20 px in, so it lines up exactly where you put the box.</p>
+</div>
 </section>
 
 <!-- ───────────────────────── CHAT ───────────────────────── -->
 <section id="chat">
   <h2><span class="ico">💬</span>Chat</h2>
   <p class="what">Live chat in SPARK, and a chat overlay you can style any way you like.</p>
+<div class="v-focused">
   <h3>Quick start</h3>
   <ol>
     <li>Pick a <b>style preset</b> tile.</li>
     <li>Tweak anything. Your changes show in the preview straight away.</li>
     <li>Copy the overlay URL into OBS.</li>
   </ol>
+  <h3>More than one chat box</h3>
+  <ul>
+    <li><b>+ New</b> under <b>Chat boxes</b> makes another one with its own look and URL. Use a different one per scene.</li>
+    <li>Everything below the box picker changes the box you have picked.</li>
+    <li>Filters, the ignore list and saved ★ presets are shared by every box.</li>
+    <li>On a Master Overlay, pick which chat box shows under <b>Chat → Pick</b>.</li>
+  </ul>
   <h3>Presets</h3>
   <ul>
     <li>Change a built-in preset → it becomes <b>Custom</b>.</li>
@@ -480,12 +722,70 @@ mark{background:rgba(167,139,250,.35);color:inherit;border-radius:3px}
     <li><b>Copy the look</b> to the other alert: colours, shape, font and animation. Wording, icon and sound stay.</li>
     <li><b>Send to preview</b> plays the alert in the live preview only.</li>
   </ul>
+</div>
+<div class="v-detailed">
+<h3>Overview</h3>
+<p>Shows live Twitch chat in SPARK and drives a fully customisable chat overlay for OBS. The preview on the right loops a demo of every option, or switch it to <strong>Live chat</strong>.</p>
+<h3>Chat boxes</h3>
+<p>Click <strong>+ New</strong> under <strong>Chat boxes</strong> to make another chat box with its own look and its own URL, so each scene can have a different chat. A new box starts as a copy of the one you are on.</p>
+<ul>
+<li>Everything below the box picker changes the box you have picked. The URL under the preview is always the URL for that box.</li>
+<li>Filters, the ignore list and saved ★ presets are shared by every box.</li>
+<li>Follow and sub alerts show in each box that has them switched on. The alert sound plays once.</li>
+<li>Deleting a box makes its URL show your main chat box instead.</li>
+<li>On a <a href="#master">Master Overlay</a>, pick which chat box shows by clicking <strong>Pick</strong> beside Chat.</li>
+</ul>
+<h3>Style presets</h3>
+<p>Pick a built-in look, then tweak anything: Serious, Bland, Neon Cyberpunk, Retro Arcade, Elegant Gold, Spooky, Cutesy, Comic Speech Bubbles, RPG Dialogue Box, Hacker Terminal, Synthwave (sideways), Cozy Café, Frosted Glass, Sticky Notes (tilted) and Sports Ticker (sideways). Changing a setting switches to <strong>Custom</strong>.</p>
+<p><strong>Save current style as preset…</strong> makes your own ★ preset. While a ★ preset is selected, every change saves into it, so there is no need to save again. Picking a preset never changes your Filters or your styles for single viewers.</p>
+<h3>Look</h3>
+<ul>
+<li>New messages come in from the bottom, from the top, or sideways in one row (newest on the right or on the left).</li>
+<li>Box width: each message fits its text, or fills the list width. <strong>Max box width</strong> caps it.</li>
+<li><strong>Shorten messages</strong> cuts long messages and adds "…".</li>
+<li><strong>Tilt</strong> leans each message a few degrees, alternating left and right if you like.</li>
+<li>Replies show a "Replying to" bar with the name and the start of the message being answered.</li>
+<li>First-time chatters: the first message someone ever sends in your channel gets a coloured outline and a label.</li>
+</ul>
+<h3>Motion</h3>
+<p>Entry animation, its direction and speed, and fading old messages.</p>
+<p>Message effects play based on what a message says: ALL CAPS shakes, ?! jolts and flashes, !!! shakes harder the more there are, lol and KEKW wobble, gg and lets go sparkle, o7 salutes, F fades in grey, ! pops, ? tilts, text in "quotes" goes italic, emoji-only messages show big, and very long messages arrive slower. Each has its own switch, plus All on and All off. When a message matches more than one, the one higher in the list wins.</p>
+<h3>Emotes and badges</h3>
+<ul>
+<li>7TV, BTTV and FFZ emotes load for your channel when Twitch connects. <strong>Reload emotes</strong> picks up ones you just added. If a service is down, the status line says which.</li>
+<li>A message that is just one emote shows big. Gigantified emotes (paid for with Bits) show bigger still. Both sizes can be changed.</li>
+<li>GIFs people post in chat show as the GIF itself, up to the height you set. Switched off, they show as Twitch's text description.</li>
+<li>Badges: SPARK role icons, real Twitch badges, both, or none.</li>
+<li>Pronouns come from pronouns.alejo.io, where viewers set their own.</li>
+</ul>
+<h3>Role and viewer styles</h3>
+<ul>
+<li>Pick a role at the top: Everyone, Followers, Subs, VIPs, Mods or You.</li>
+<li>Click the part of the sample message you want to change: the bubble, the name, the message or the icon. A small panel opens with only those settings, and the sample changes as you edit, at its real size.</li>
+<li><strong>Bubble</strong>: background and how strong it is, border, shape, speech bubble tail, corners, glow. <strong>Name</strong>: Twitch colour or your own, font, size, weight, letter case, outline, italic. <strong>Message</strong>: colour, font, size, weight, letter case, italic, outline. <strong>Icon</strong>: an emoji, text or a small image in front of the name.</li>
+<li><strong>Same as Everyone</strong> makes a role copy Everyone and change along with it.</li>
+<li><strong>Copy to other roles…</strong> copies the style you are on to the roles you tick. Undo works for a few seconds.</li>
+<li><strong>Send to preview</strong> puts a message from that role in the live preview. It never shows in OBS.</li>
+<li><strong>+ One viewer</strong> gives one person their own style, whatever their role.</li>
+<li><strong>Show every setting as a list</strong> shows everything at once instead.</li>
+<li>Type in a font box to search, or type the name of any font installed on this PC.</li>
+</ul>
+<h3>Filters</h3>
+<p>Filters only change what the overlay shows. Hide !commands, your bot account, or any names you list. The <strong>Trust buffer</strong> holds back people chatting in your channel for the very first time until the time you pick has passed. You, mods and VIPs are never held, and subs or followers can skip it. Held messages appear in the Live Chat list with a <strong>Let through</strong> button.</p>
+<h3>Ignore list</h3>
+<p>The ignore list lives in Settings and applies everywhere. Click <strong>Ignore</strong> next to any message in the Live Chat list to add that person.</p>
+<h3>Follow and sub alerts</h3>
+<p>Pick Follow or Sub, then click the part of the sample alert you want to change: the bubble, the text or the icon. <strong>Timing &amp; sound</strong> has the entry animation, how long it stays and its sound. Use <code>{name}</code> in the wording for the viewer's name. <strong>Copy the look</strong> gives the other alert the same colours, shape, font and animation, and <strong>Send to preview</strong> shows the alert in the live preview only.</p>
+<h3>OBS overlay</h3>
+<p>Copy the URL under the preview and add it as a Browser Source in OBS.</p>
+</div>
 </section>
 
 <!-- ───────────────────────── COUNTERS ───────────────────────── -->
 <section id="counters">
   <h2><span class="ico">🔢</span>Counters</h2>
   <p class="what">Chat-driven numbers. Deaths, hugs, fails, anything.</p>
+<div class="v-focused">
   <ol>
     <li>Click <b>Add</b>, then <b>Edit</b>.</li>
     <li>Set the chat commands to add, take away and reset.</li>
@@ -496,16 +796,43 @@ mark{background:rgba(167,139,250,.35);color:inherit;border-radius:3px}
     <li>Optional Min / Max.</li>
     <li>Fix a miscount with +/−, <b>Set</b>, or <b>Reset to 0</b>.</li>
     <li>Reset always needs a mod or you.</li>
+    <li><b>One counter per URL</b>: pick a counter in <b>Show</b> beside the URL, then Copy. Or give each counter its own box on the Master Overlay.</li>
   </ul>
   <details><summary>Styling</summary><div>
-    <p>Pick a theme or go Custom: shape, glow, fonts, colours, a change animation (pop, bounce, shake, flash), and text with <code>{name}</code> and <code>{value}</code>. All counters show together on one overlay, stacked or in a row.</p>
+    <p>Pick a theme or go Custom: shape, glow, fonts, colours, a change animation (pop, bounce, shake, flash), and text with <code>{name}</code> and <code>{value}</code>. On the main counters URL they all show together, stacked or in a row.</p>
   </div></details>
+</div>
+<div class="v-detailed">
+<h3>Overview</h3>
+<p>Any number of chat-driven counters: deaths, hugs, fails, "how many times has this happened", anything with a number that goes up or down.</p>
+<h3>Setting up</h3>
+<ul>
+<li>Click <strong>Add</strong> to make a counter, then <strong>Edit</strong> to set its chat commands to add, take away and reset.</li>
+<li>Pick who can use the add and take away commands.</li>
+<li><strong>Reset</strong> always needs a mod or you, whatever the permission setting says.</li>
+<li>Turn on <strong>Allow a custom amount</strong> so viewers can type, say, <code>!death 3</code> to add 3 instead of the usual step. <strong>Max custom amount</strong> caps how much one command can add, so nobody can type a silly number.</li>
+<li>Set an optional <strong>Min</strong> and <strong>Max</strong> to keep the value in a range.</li>
+</ul>
+<h3>Fixing a count by hand</h3>
+<p>Use the +/− buttons, the <strong>Set</strong> box, or <strong>Reset to 0</strong> right in SPARK. Handy for correcting a miscount.</p>
+<h3>Styling</h3>
+<p>Pick a colour theme or go fully <strong>Custom</strong>: shape, glow, fonts, separate colours and sizes for the label and the number, a change animation (pop, bounce, shake or flash), and a text template using <code>{name}</code> and <code>{value}</code>.</p>
+<h3>OBS overlay</h3>
+<p>Copy the URL under the preview and add it as a Browser Source in OBS. On that URL, every visible counter shows together, stacked or in a row.</p>
+<h3>Putting counters in different places</h3>
+<p>Each counter can sit in its own spot on screen, so a death counter and a revive counter can be on opposite sides. There are two ways:</p>
+<ul>
+<li>Pick a counter in <strong>Show</strong> beside the URL under the preview, then Copy. That URL shows only that counter.</li>
+<li>On a <a href="#master">Master Overlay</a>, click <strong>Pick</strong> beside Counters and tick each counter you want. Each one gets its own box.</li>
+</ul>
+</div>
 </section>
 
 <!-- ───────────────────────── COMMANDS ───────────────────────── -->
 <section id="commands">
   <h2><span class="ico">⚙️</span>Commands</h2>
   <p class="what">Your own chat commands and auto messages. No second bot needed.</p>
+<div class="v-focused">
   <div class="tldr"><b>Fastest start:</b> click <b>Add starter commands</b> at the bottom of the list. Tick what you want. Put your real links in <code>!discord</code> and <code>!socials</code>.</div>
   <h3>Make a command</h3>
   <ol>
@@ -525,7 +852,7 @@ mark{background:rgba(167,139,250,.35);color:inherit;border-radius:3px}
     <tr><td>Show on overlay</td><td>Text, image, or WebM/MP4 video on screen for a few seconds</td></tr>
     <tr><td>Press a key</td><td>Presses a hotkey on your PC. Use F13 to F24 so nothing else reacts.</td></tr>
   </table>
-  <div class="warn"><b>Show on overlay</b> needs the popup overlay URL (in the tab header) added to OBS.</div>
+  <div class="warn"><b>Show on overlay</b> needs the Commands overlay URL (top of the tab) added to OBS as its own browser source. It is not part of the Master Overlay.</div>
   <details><summary>Triggers: runs on its own</summary><div>
     <ul>
       <li>Channel point reward.</li>
@@ -572,12 +899,79 @@ mark{background:rgba(167,139,250,.35);color:inherit;border-radius:3px}
   </table>
   <div class="tip">Box turns red? Another part of SPARK owns that name. It tells you which.</div>
   <div class="warn">Announcements and ad triggers need a newer Twitch permission. If a warning shows: Settings → <b>Log out</b>, then connect again.</div>
+</div>
+<div class="v-detailed">
+<h3>Overview</h3>
+<p>Your own chat commands and rotating auto messages, so you do not need a second bot running alongside SPARK for <code>!discord</code>, <code>!socials</code> or <code>!lurk</code>.</p>
+<h3>The Commands overlay</h3>
+<p>Anything a command shows on screen uses the <strong>Commands overlay URL</strong> in the box at the top of the tab. It is not part of the Master Overlay, so add it to OBS as its own browser source, the same size as your stream.</p>
+<h3>Getting started fast</h3>
+<p><strong>Add starter commands</strong> at the bottom of the list opens a set of ready-made commands with a short note on each. Tick the ones you want. On offer: <code>!discord</code>, <code>!socials</code>, <code>!lurk</code>, <code>!uptime</code>, <code>!followage</code>, <code>!game</code>, <code>!followers</code>, a two-part <code>!so</code> shoutout that posts a message and puts the person's picture on your overlay, and <code>!raidthanks</code>, which runs on its own when somebody raids you. Anything whose name is already taken is greyed out with the reason. Put your real links into <code>!discord</code> and <code>!socials</code>.</p>
+<h3>Making a command</h3>
+<ul>
+<li>Click <strong>+ New command</strong>, give it a name like <code>!discord</code> under <strong>Command info</strong>, and add one or more steps under <strong>Actions</strong>.</li>
+<li>Steps run top to bottom, so one command can post a message and play a sound. Drag a step by the grip on its left to move it.</li>
+<li>Click a step to open it; one step is open at a time. Give steps names and a long command reads as a short list.</li>
+<li>Under a message box, the <strong>Insert</strong> buttons drop a variable like <code>{user}</code> in where your cursor is.</li>
+<li><strong>Wait for other commands to finish first</strong>, under Command info, makes the command wait its turn if another command is still running, playing a sound or showing something on the overlay.</li>
+<li><strong>Other names for it</strong> lets one command answer to several names, like <code>!dc</code> and <code>!server</code>.</li>
+<li><strong>What it does</strong> is an optional one-line description, shown in the Command Manual in Settings.</li>
+</ul>
+<h3>Step types</h3>
+<ul>
+<li><strong>Chat message</strong> posts in chat. <strong>Announcement</strong> posts the highlighted block Twitch shows for /announce.</li>
+<li><strong>Play a sound</strong> plays an audio file through SPARK.</li>
+<li><strong>Trigger a SPARK tool</strong> drives another tab: spin the wheel, open or draw the giveaway, start a timer, move a counter or goal bar, roll the credits, control the pomodoro. If that tool is switched off in Settings the step is skipped and the rest still runs.</li>
+<li><strong>Wait</strong> pauses before the next step. It only affects that one run.</li>
+<li><strong>Show on overlay</strong> puts text, an image, or a WebM or MP4 video on screen for a few seconds, on the Commands overlay. Its settings are split into What shows, Where, How it moves and Look. The image can come from a file, a web link, or the profile picture of whoever is @mentioned, which is what makes a shoutout work. Placement is a preset corner or exact X/Y in px or %. Text can reveal itself with a typewriter, word-by-word or letter-pop effect. <strong>Padding</strong> sets the space between the content and the border. The seconds on screen start after the reveal finishes.</li>
+<li><strong>Press a key</strong> presses a key combination as if you typed it, for software that only listens for hotkeys. Modifiers are ctrl, shift, alt and win, joined with +; the last part is the key. F13 to F24 are the safe choice, since no keyboard has them and nothing else reacts by accident. The keypress goes to whichever window has focus at that moment.</li>
+</ul>
+<h3>Who and when</h3>
+<ul>
+<li><strong>Wait between uses</strong> limits the whole channel and <strong>Wait per viewer</strong> limits one person. You and your mods skip both.</li>
+<li><strong>Active</strong> limits a command to while you are live, or while you are offline.</li>
+<li><strong>Only in these categories</strong> limits it to certain games, comma separated and matched loosely, so "zelda" catches The Legend of Zelda. A command that is out of season stays silent.</li>
+</ul>
+<h3>Triggers: commands that run on their own</h3>
+<ul>
+<li>Attach a channel point reward so a redeem runs the same steps.</li>
+<li><strong>Also run on its own when…</strong> fires the command when somebody raids, follows, subscribes, gifts subs or cheers. The person who did it becomes <code>{user}</code>, and the target variables follow them too, so a raid can put the raider's face on screen. <code>{raiders}</code> is how many people they brought; <code>{amount}</code> covers bits or gifted subs.</li>
+<li><strong>Someone chats for the first time this stream</strong> runs once per viewer, the first time they speak. It resets when you start a new stream, and you and anyone on your ignore list are skipped.</li>
+<li><strong>Ads are coming up</strong>, <strong>Ads start</strong> and <strong>Ads finish</strong> are separate, so you can warn chat, speak as the break starts, and welcome people back. <code>{adduration}</code> is the break length in seconds and <code>{adnextin}</code> is how long until it starts. Twitch has no "ad coming" event, so SPARK watches your ad schedule; a break you snooze after the warning was sent will not come, and a break cut short finishes a little late.</li>
+<li><strong>Hype Train starts</strong> and <strong>levels up</strong>, with <code>{level}</code>. You can limit it to a range of levels.</li>
+</ul>
+<p>Nobody types anything for these, so cooldowns and permissions do not apply.</p>
+<h3>Testing</h3>
+<p>Pick a role, optionally type what a viewer would put after the command, and click <strong>Run test</strong>. It runs the real permission and condition checks, so it tells you if it was blocked and why.</p>
+<h3>Variables</h3>
+<p>A variable is a placeholder that SPARK swaps for the real thing when the command runs. Type <code>Thanks for the follow, {user}!</code> and chat sees the viewer's name. The full list is under <strong>Variables you can use</strong>, grouped by topic, each showing what it turns into. The preview under each box shows exactly what chat will get.</p>
+<p>The ones you will use most: <code>{user}</code> for who ran the command, <code>{args}</code> for whatever they typed after it, plus <code>{uptime}</code>, <code>{game}</code>, <code>{followers}</code> and <code>{song}</code>.</p>
+<p><strong>For shoutouts</strong>, <code>{targetusername}</code>, <code>{targetavatar}</code>, <code>{targetfollowage}</code> and <code>{targetaccountage}</code> follow the name the viewer typed, so <code>!so CoolViewer42</code> gives CoolViewer42's details. With no name typed, they fall back to whoever ran the command. Use <code>{targetusername}</code>, not <code>{user}</code> (that is your mod who typed it) or <code>{arg1}</code> (that keeps the @ and breaks links).</p>
+<h3>Auto messages</h3>
+<ul>
+<li>Rotating messages SPARK posts on its own, like the classic "follow me on…" plug.</li>
+<li>Set how often it posts, and optionally a minimum number of chat lines since the last one, so it stays quiet in a dead chat.</li>
+<li>By default nothing posts while you are offline.</li>
+</ul>
+<h3>Adding commands from chat</h3>
+<ul>
+<li><code>!addcom !discord Join us at ...</code> creates a simple command.</li>
+<li><code>!editcom !discord new text</code> changes what it says, keeping any sound or other steps.</li>
+<li><code>!delcom !discord</code> removes it.</li>
+<li>Mods and you only. These run the same name check as the app.</li>
+</ul>
+<h3>Name clashes</h3>
+<p>If you type a name another part of SPARK already uses, like <code>!sr</code>, <code>!task</code>, a timer command, a counter, a goal bar or a Dates command, the box turns red and tells you what is using it. The name will not save until you pick a free one.</p>
+<h3>Twitch permissions</h3>
+<p>Announcements and the ad triggers need Twitch permissions that older logins did not ask for. If a warning shows at the top of the tab, go to Settings, click <strong>Log out</strong>, then connect again. A plain reconnect reuses the old permissions. There is no /me option, because Twitch drops messages that start with a slash; use an announcement when you want a message to stand out.</p>
+</div>
 </section>
 
 <!-- ───────────────────────── QUOTES ───────────────────────── -->
 <section id="quotes">
   <h2><span class="ico">📜</span>Quotes</h2>
   <p class="what">Save the best things said on stream. Numbered, with game and date.</p>
+<div class="v-focused">
   <table>
     <tr><th>Chat</th><th>Does</th><th>Who</th></tr>
     <tr><td><code>!quote</code></td><td>Random quote</td><td><span class="who all">Everyone</span></td></tr>
@@ -593,12 +987,32 @@ mark{background:rgba(167,139,250,.35);color:inherit;border-radius:3px}
     <li><b>Export CSV</b> for Excel or Google Sheets. Numbers are never reused.</li>
     <li><b>Import</b> a Mix It Up export (.txt) or a SPARK CSV. Numbers are kept.</li>
   </ul>
+</div>
+<div class="v-detailed">
+<h3>Overview</h3>
+<p>Save the best things said on stream. Every quote gets a number, and the game and date are saved with it.</p>
+<h3>Chat commands</h3>
+<ul>
+<li><code>!quote</code> shows a random quote.</li>
+<li><code>!quote 12</code> shows quote number 12.</li>
+<li><code>!quote chicken</code> shows a quote with that word in it. If several match, one is picked at random. Several words must all match.</li>
+<li><code>!addquote text</code> adds a quote. Who can use it is set with the checkboxes.</li>
+<li><code>!editquote 12 new text</code> and <code>!delquote 12</code> are for mods and you only.</li>
+</ul>
+<h3>Quote format</h3>
+<p>The <strong>Quote format</strong> box decides how a quote looks in chat. Use these to fill in the details: <code>{number}</code>, <code>{quote}</code>, <code>{game}</code>, <code>{date}</code> and <code>{user}</code> (whoever typed !quote). For example <code>📜 Quote #{number}: "{quote}" — {game}, {date}</code>. If a quote has no game or date saved, that part is left out along with the comma or dash in front of it. The game is whatever category your channel is set to when the quote is added.</p>
+<h3>Editing and exporting</h3>
+<p>Click into any quote, game or date in the list to change it. <strong>Export CSV</strong> saves the whole list as a file that opens in Excel or Google Sheets. Deleted numbers are never reused, so quote #12 always means the same quote.</p>
+<h3>Importing</h3>
+<p><strong>Import</strong> reads a Mix It Up quote export (.txt) or a file made with Export CSV. Into an empty list the original numbers are kept, so a quote viewers know as #206 is still #206. The game and date come across too, wherever Mix It Up saved them. If you already have quotes, SPARK asks whether to replace them or add the new ones after yours. Undo works for a few seconds after either.</p>
+</div>
 </section>
 
 <!-- ───────────────────────── DATES ───────────────────────── -->
 <section id="dates">
   <h2><span class="ico">🎂</span>Dates</h2>
   <p class="what">Viewers save birthdays and other dates. You keep countdowns.</p>
+<div class="v-focused">
   <h3>Date types</h3>
   <p>Birthday and Anniversary come built in. <b>Add a date type</b> for more. Each type's command word gives four commands. For <code>birthday</code>:</p>
   <table>
@@ -618,12 +1032,33 @@ mark{background:rgba(167,139,250,.35);color:inherit;border-radius:3px}
     <li><code>!release</code> shows the next one. <code>!release coral</code> finds one by word. You can rename the command.</li>
     <li><b>After the date passes</b>: say it's out, or stop answering.</li>
   </ul>
+</div>
+<div class="v-detailed">
+<h3>Overview</h3>
+<p>Viewers save their own birthdays and other dates from chat, and you keep countdowns to things coming up, like a game update or a special stream.</p>
+<h3>Date types</h3>
+<p>Birthday and Anniversary are set up to start with. Add your own with <strong>Add a date type</strong>. Each type has a command word, and that word gives viewers four commands. For a command word of birthday:</p>
+<ul>
+<li><code>!addbirthday Oct 17</code> saves your date. Add the year, like <code>Oct 17 1990</code>, to show your age. <code>!editbirthday</code> does the same thing.</li>
+<li><code>!birthday</code> shows your date and how many days are left. <code>!birthday dave</code> checks someone else.</li>
+<li><code>!delbirthday</code> removes your date.</li>
+</ul>
+<p>Mods can put @name first to set or remove a date for someone else, like <code>!addbirthday @dave Oct 17</code>.</p>
+<p><strong>Show age</strong> adds the age, or the number of years, when a year was given. <strong>Say something on the day</strong> sends your message the first time that viewer chats on their day, once per day. <code>{user}</code> is their name and <code>{age}</code> their age, if they gave a year.</p>
+<h3>How dates are read</h3>
+<p>SPARK understands Oct 17, October 17th, 17 Oct, 17th of October 1990, 10/17/1990 and 1990-10-17. A date like 03/04 could be March 4 or April 3, so SPARK asks for the month name instead of guessing. A February 29 birthday counts as February 28 in years without one.</p>
+<h3>Countdowns</h3>
+<p>Add a name, a date and an optional time. Chat uses <code>!release</code> to see the next one coming up, or <code>!release coral</code> to find the soonest countdown with that word in its name. You can change the command name. <strong>After the date passes</strong> decides what happens next: say it is out now, or stop answering for it.</p>
+<h3>Saved dates</h3>
+<p>Everyone's dates, soonest first. Click into a date to change it, or add one for a viewer yourself. <strong>Coming up</strong> at the top lists dates and countdowns in the next 7 days. Saved dates belong to your channel, so switching profiles leaves them as they are.</p>
+</div>
 </section>
 
 <!-- ───────────────────────── CREDITS ───────────────────────── -->
 <section id="credits">
   <h2><span class="ico">🎬</span>Credits &amp; Recap</h2>
   <p class="what">Movie-style rolling credits of everyone who chatted, plus an end-of-stream recap.</p>
+<div class="v-focused">
   <h3>Credits</h3>
   <ol>
     <li>Turn sections on or off: Mods, VIPs, Subs, Followers, Viewers, Special Thanks.</li>
@@ -644,12 +1079,33 @@ mark{background:rgba(167,139,250,.35);color:inherit;border-radius:3px}
     <li><b>Copy for Discord</b> copies a ready summary.</li>
     <li>A stream that drops and returns within 5 minutes counts as the same stream.</li>
   </ul>
+</div>
+<div class="v-detailed">
+<h3>Overview</h3>
+<p>End-of-stream rolling credits, like a movie. Only viewers who actually chatted are included, grouped into Moderators, VIPs, Subscribers, Followers, Viewers, and a free-text Special Thanks section.</p>
+<h3>Sections</h3>
+<ul>
+<li>Turn any section on or off, rename its heading, and reorder sections in <strong>Section Order</strong>.</li>
+<li>If a chatter fits more than one section (a mod who is also a sub), <strong>Role Priority</strong> decides which one they show in.</li>
+<li><strong>Manually add names</strong> on any section to include someone who did not chat, and use the <strong>Exclude List</strong> to leave out bots or anyone else.</li>
+<li>Special Thanks is free text, not tied to chat at all.</li>
+</ul>
+<h3>Styling</h3>
+<p>Pick a style preset, then change colours, fonts and sizes per section, plus scroll direction and speed, background, avatars, and an optional music track. Save your own presets and update them any time.</p>
+<h3>Session</h3>
+<p>The chatter list resets on its own the first time SPARK connects to Twitch after it opens, or when you click <strong>Reset Session</strong>. Use <strong>Preview (sample names)</strong> to test the look before your chatter list has built up.</p>
+<h3>OBS overlay</h3>
+<p>Copy the URL under the preview and add it as a Browser Source in OBS, then click <strong>Play Credits</strong> when you are ready, for example at the end of stream. Credits can also go on a <a href="#master">Master Overlay</a>.</p>
+<h3>End-of-stream recap</h3>
+<p>The card at the top of this tab. While you are live SPARK keeps track of new followers, subs, bits, raids, song requests played and who chatted most. When the stream ends it can show you the recap, post a thank-you in chat, and keep a history under <strong>Past recaps</strong>. <strong>Copy for Discord</strong> copies a ready-to-paste summary. A stream that drops and comes back within 5 minutes counts as the same stream.</p>
+</div>
 </section>
 
 <!-- ───────────────────────── SONG REQUEST ───────────────────────── -->
 <section id="songrequest">
   <h2><span class="ico">🎵</span>Song Request</h2>
   <p class="what">Viewers request YouTube songs. Plays through Pear Desktop.</p>
+<div class="v-focused">
   <h3>Set it up</h3>
   <ol>
     <li>Install Pear Desktop (<code>github.com/pear-devs/pear-desktop/releases</code>) and open it.</li>
@@ -686,12 +1142,49 @@ mark{background:rgba(167,139,250,.35);color:inherit;border-radius:3px}
     <tr><td><code>!sr song or link</code></td><td>Request a song</td><td><span class="who">Set by you</span></td></tr>
     <tr><td><code>!srblock</code></td><td>Block and skip what's playing</td><td><span class="who mod">Mods</span></td></tr>
   </table>
+</div>
+<div class="v-detailed">
+<h3>What you need</h3>
+<p>Pear Desktop must be installed and running. Download it at github.com/pear-devs/pear-desktop/releases. In Pear Desktop, go to Settings → Plugins → API Server, turn it on, and set Authorization to None.</p>
+<h3>Connecting</h3>
+<p>Click <strong>Connect Pear Desktop</strong>. The status dot turns green when connected.</p>
+<h3>How viewers request songs</h3>
+<ul>
+<li><strong>Channel point reward</strong> (recommended): a reward with "Require viewer to enter text" on. Viewers paste a YouTube link or song title as their message.</li>
+<li><strong>Any redeem = song request</strong> treats every channel point redeem as a song request.</li>
+<li><strong>!sr command</strong>: turn on <strong>Allow !sr command</strong> and pick who can use it: Everyone, Followers, Subscribers, VIPs, Mods only, or Broadcaster only. Each choice also lets in everyone above it, so Subscribers includes VIPs and mods.</li>
+</ul>
+<h3>Refunds and the SPARK-made reward</h3>
+<p>Twitch only lets the app that made a reward touch its redeems. A reward made in the Twitch dashboard belongs to the dashboard, so SPARK can never give points back on it.</p>
+<p>The fix is to let SPARK make the reward: click <strong>Create reward on Twitch</strong>. From then on, any rejected redeem (on cooldown, queue full, over your per-viewer limit, blocked song, bad link) refunds the viewer, and requests that play get marked done so they do not pile up in your dashboard. Removing a song from the queue or clearing the queue refunds those viewers too.</p>
+<p>The same rule works the other way: the Twitch dashboard cannot edit a reward SPARK made, so change its name and cost in SPARK. If you had an old dashboard reward, pause or delete it in Twitch once the SPARK one exists.</p>
+<h3>Queue settings</h3>
+<ul>
+<li><strong>Request cooldown</strong>: minutes a viewer waits between requests. Redeems start the timer too, and by default have to wait it out, so <code>!sr</code> and the reward cannot be combined to double up.</li>
+<li><strong>Max queue size</strong>: the most songs in the queue at once.</li>
+<li><strong>Per-user limit</strong>: how many songs one viewer can have queued. 0 means no limit.</li>
+</ul>
+<h3>Blocking songs</h3>
+<p>Click <strong>Block</strong> on a song in the queue and it goes on the blocked list: it leaves the queue, the viewer gets their points back, and it can never be requested again. Anyone who tries gets the message you set under Chat Responses.</p>
+<p>If something is already playing, mods and you can type <code>!srblock</code> in chat to block it and skip to the next song. It works on anything playing, not only requests. A song blocked this way cannot be refunded, because Twitch counts a request as delivered once it starts.</p>
+<p>Blocking matches the song itself, not just the link, so the same track from a different URL is still blocked. The blocked list applies to everyone, you included, and lives under <strong>Blocked Songs</strong>, where the ✕ removes one.</p>
+<h3>Chat responses</h3>
+<p>Turn on <strong>Send chat messages</strong> to post automatic replies. Each message can use tokens like <code>&lt;&lt;username&gt;&gt;</code>, <code>&lt;&lt;song&gt;&gt;</code> and <code>&lt;&lt;time&gt;&gt;</code>.</p>
+<h3>OBS overlays</h3>
+<ul>
+<li><strong>Now Playing</strong>: copy its URL under the preview. Pick Card, Minimal, Banner or Blend, and set the seek bar colour. Tick <strong>Fade out after</strong> and set the seconds to show each new song, then fade away. Pausing and resuming does not bring it back.</li>
+<li><strong>Song Queue</strong>: turn on <strong>Show queue overlay</strong> and add its URL as a browser source. It hides itself when the queue is empty.</li>
+</ul>
+<h3>Host controls</h3>
+<p>Use <strong>Manual Request</strong> to add songs yourself. The playback buttons in the Now Playing panel, and on Home, control Pear Desktop straight from SPARK.</p>
+</div>
 </section>
 
 <!-- ───────────────────────── DIY ───────────────────────── -->
 <section id="diy">
   <h2><span class="ico">🛠️</span>D.I.Y Widgets</h2>
   <p class="what">Build your own chat, alert and hype train overlays.</p>
+<div class="v-focused">
   <ol>
     <li>Click <b>+ Chat widget</b>, <b>+ Alert widget</b> or <b>+ Hype train widget</b>.</li>
     <li>Pick a starting look.</li>
@@ -726,12 +1219,56 @@ mark{background:rgba(167,139,250,.35);color:inherit;border-radius:3px}
       <li>Use demo mode in the preview to style it.</li>
     </ul>
   </div></details>
+</div>
+<div class="v-detailed">
+<h3>Overview</h3>
+<p>Build your own chat, alert and hype train overlays right in SPARK. Add a widget, style it with the Designer or your own CSS, then copy its URL into OBS. Everything runs on your live Twitch chat and events.</p>
+<h3>Adding a widget</h3>
+<p>Click <strong>+ Chat widget</strong>, <strong>+ Alert widget</strong> or <strong>+ Hype train widget</strong>. Each one gets its own overlay URL. Use <strong>Edit</strong> to open it and <strong>Duplicate</strong> to try a variation. The preview on the right runs demo traffic so you can style it without waiting for real activity.</p>
+<h3>Starting looks</h3>
+<p>Each widget type comes with a few ready-made styles. Pick one as a starting point and edit from there, or use it as it is. If you have already changed the CSS yourself, SPARK asks before replacing it.</p>
+<h3>Designer or Custom CSS</h3>
+<p>Every widget has two modes and you can switch any time. What you set in one does not change the other.</p>
+<ul>
+<li><strong>Designer</strong> gives you colour pickers and sliders for background, opacity, text and accent colour, corners, padding, font size, glow, drop shadow, and entrance and exit animations.</li>
+<li><strong>Custom CSS</strong> lets you write your own styles. Each widget lists the class names you can target. For chat you can style each role on its own with <code>.msg.role-sub</code>, <code>.msg.role-vip</code>, <code>.msg.role-mod</code> and the rest.</li>
+<li><strong>Copy my design as CSS</strong> turns your Designer look into CSS you can edit and switches you to Custom CSS.</li>
+</ul>
+<h3>Chat widget options</h3>
+<ul>
+<li><strong>Scroll direction</strong> sets which way chat moves and where new messages appear.</li>
+<li><strong>Name styling</strong> gives each role an icon (an emoji or an image), a custom colour and a glow. Tick <strong>CC</strong> to use the custom colour; leave it off and viewers keep their Twitch colour.</li>
+<li><strong>Show events in chat</strong> puts follows, subs and raids into the chat as highlighted lines, with your own wording.</li>
+<li><strong>Tilt</strong>, <strong>Gradient background</strong>, <strong>Gap</strong>, <strong>Max messages kept</strong> and <strong>Hide after</strong> set the look, spacing, how many messages stay and whether old ones fade.</li>
+<li><strong>Single-line messages</strong> cuts long messages off with ... instead of wrapping, and <strong>Max message width</strong> sets where.</li>
+<li><strong>Chat extras</strong> adds the same extras the Chat overlay has: the "Replying to" bar, first-time chatter tags, Twitch badges, pronouns, 7TV, BTTV and FFZ emotes, big and gigantified emotes, GIFs and the message effects. Each only shows when its switch is on. In Custom CSS, <strong>Add the extras guide to my CSS</strong> lists every class name with example rules.</li>
+<li>Anyone on your ignore list never shows, so bots stay out.</li>
+</ul>
+<h3>Alert widget options</h3>
+<ul>
+<li><strong>Show these alerts</strong> picks which of Follow, Sub, Bits and Raid this widget shows. Make separate widgets for different events if you want.</li>
+<li><strong>Alert text</strong> sets the title and message for each event, with <code>{name}</code> and <code>{amount}</code>.</li>
+<li><strong>On screen</strong> sets how many seconds an alert stays. <strong>Sound</strong> plays a file you pick when the alert fires.</li>
+</ul>
+<h3>Hype train widget</h3>
+<ul>
+<li>Twitch shows hype train progress on your channel page but not on your stream. This widget fills that gap.</li>
+<li>It is fully automatic: Twitch tells SPARK when a train starts, moves and ends.</li>
+<li>Shows the level, a bar to the next level and the time left. Naming the top contributor is optional and off by default.</li>
+<li>Classes you can style: <code>.levelup</code> for the moment a new level is hit, and <code>.end</code> for the summary.</li>
+<li>Use demo mode in the preview to style it, since real hype trains only happen now and then.</li>
+<li>If SPARK opens part way through a hype train, it picks up the one already running.</li>
+</ul>
+<h3>Testing and OBS</h3>
+<p>Use the Test buttons to fire a message or alert on the preview and on your live overlay. When you like it, copy the widget's URL and add it as a Browser Source in OBS, or put it on a <a href="#master">Master Overlay</a> under <strong>D.I.Y widgets → Pick</strong>.</p>
+</div>
 </section>
 
 <!-- ───────────────────────── BROADCAST ───────────────────────── -->
 <section id="broadcast">
   <h2><span class="ico">📡</span>Broadcast</h2>
   <p class="what">Stuff you'd open twitch.tv for while live.</p>
+<div class="v-focused">
   <h3>Stream info</h3>
   <ol>
     <li>Edit title, category and tags.</li>
@@ -767,12 +1304,57 @@ mark{background:rgba(167,139,250,.35);color:inherit;border-radius:3px}
     <li>Add a note: <code>!mark clutch play</code>.</li>
     <li>Hotkey works even in-game. Change or turn it off in Settings.</li>
   </ul>
+</div>
+<div class="v-detailed">
+<h3>Overview</h3>
+<p>The things you would otherwise open twitch.tv for while live: your title and category, chat with moderation, and quick actions.</p>
+<h3>Stream info</h3>
+<ul>
+<li>Edit your title, category and tags, then click <strong>Apply to Twitch</strong>. Nothing is sent until you do. A dot on the button means you have unsaved changes.</li>
+<li>The category box searches Twitch as you type. Click it before typing to see the 12 most-watched categories right now.</li>
+<li>Tags cannot contain spaces, so any you type are removed. Twitch allows 10 tags of 25 characters each.</li>
+<li><strong>Revert</strong> puts everything back to what Twitch has now.</li>
+</ul>
+<h3>Presets</h3>
+<p>A preset stores the title, category and tags together. Set them how you want, name it and click <strong>Save current</strong>. Loading it later fills all three in at once, handy when you switch games mid-stream. Loading does not send anything to Twitch; you still press Apply. Saving under a name you already used replaces that preset.</p>
+<h3>Stream markers</h3>
+<p>A marker bookmarks the current moment so you can jump straight to it when editing the VOD. Use the <strong>Stream Marker</strong> button, <code>!mark</code> in chat (mods and you, with an optional note like <code>!mark clutch play</code>), or the hotkey <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>M</kbd>, which works even while a game has focus. Change or turn off the hotkey in Settings. Markers only work while you are live.</p>
+<h3>Status</h3>
+<p>Shows whether you are live, for how long, your viewer count, and when your next ad break is due. The ad readout is information only; ad triggers live in the Commands tab.</p>
+<h3>Chat</h3>
+<ul>
+<li>Hover a message for Delete, a 10-minute timeout, Ban and Pin. Those buttons are hidden on your own messages and your mods', because Twitch refuses to act on them.</li>
+<li>Timing someone out strikes through their other messages too, matching Twitch.</li>
+<li>Click a name for mod, VIP, whisper and timeout.</li>
+<li>Chat only scrolls itself when you are at the bottom, so reading back is never yanked away.</li>
+<li><strong>Clear view</strong> empties this list only. Nothing is deleted on Twitch.</li>
+</ul>
+<h3>Raid and shoutout</h3>
+<p>Type a channel name and pick one. A raid starts Twitch's 90-second countdown, with a link to cancel underneath. Twitch limits shoutouts to one every 2 minutes and one per channel per hour, and both of you have to be live.</p>
+<h3>Polls and predictions</h3>
+<ul>
+<li>Only one of each can run at a time. That is Twitch's rule.</li>
+<li>While one is running you see live results in place of the form.</li>
+<li>Templates save the question, answers and timer, so a poll you run every stream is one click.</li>
+<li>Predictions can be locked before you pick a winner. <strong>Refund everyone</strong> cancels and returns the points.</li>
+</ul>
+<h3>Chat mode and ads</h3>
+<ul>
+<li>Emote only, Subs only and Followers only are toggles; gold means on. They show their current state, including changes made on Twitch itself.</li>
+<li>Followers only can require a minimum follow age. Even a short wait stops most follow-and-spam bots.</li>
+<li><strong>Clear chat history</strong> wipes chat for everyone and cannot be undone, so it asks first.</li>
+<li>Ads run from 30 seconds to 3 minutes. They need you to be live and an affiliate or partner, and Twitch enforces a cooldown between breaks. <strong>Snooze</strong> pushes your next automatic ad back 5 minutes, a limited number of times per stream.</li>
+</ul>
+<h3>Layout</h3>
+<p>Drag the bar between chat and the actions below it to resize them. Each action section folds by clicking its heading; a folded section still shows a tag when something is running. SPARK remembers both.</p>
+</div>
 </section>
 
 <!-- ───────────────────────── MASTER ───────────────────────── -->
 <section id="master">
   <h2><span class="ico">🧩</span>Master Overlay</h2>
   <p class="what">One browser source, many tools. Arrange them here, not in OBS.</p>
+<div class="v-focused">
   <h3>Set it up</h3>
   <ol>
     <li>Pick a <b>Stream size</b>: 1080p, 1440p or 4K.</li>
@@ -782,7 +1364,10 @@ mark{background:rgba(167,139,250,.35);color:inherit;border-radius:3px}
   </ol>
   <h3>Handy</h3>
   <ul>
-    <li>Snaps to a 10 px grid. Hold <kbd>Shift</kbd> to place freely.</li>
+    <li>Snaps to the centre and edges of the stream and to other boxes. Hold <kbd>Alt</kbd> to place freely.</li>
+    <li>Click a box, then use the arrow keys to move it 1 px. Hold <kbd>Shift</kbd> for 5 px.</li>
+    <li><b>Centre lines</b> above the picture shows the middle of the stream.</li>
+    <li>Goals, Check-ins, Chat, Counters and D.I.Y: click <b>Pick</b> to give each goal, counter, chat box or widget its own box. First Claim can have its own box too.</li>
     <li>Click a box (or its name in the list) to type exact numbers.</li>
     <li><b>Which box is in front</b>: drag tools up or down the list by the grip. Top = front.</li>
     <li>Boxes can go past the edge. Lost one? Click <b>↺</b> beside its name.</li>
@@ -790,12 +1375,53 @@ mark{background:rgba(167,139,250,.35);color:inherit;border-radius:3px}
     <li><b>+ New</b> makes another Master Overlay with its own URL, one per scene. <b>Make a copy</b> duplicates.</li>
   </ul>
   <div class="tip">Changes show on stream straight away.</div>
+</div>
+<div class="v-detailed">
+<h3>Overview</h3>
+<p>One browser source that shows several tools at once: wheel, giveaway, timers, tasks, pomodoro, goals, check-ins, now playing, chat, counters, the song queue, credits and your D.I.Y widgets. Arrange everything here in SPARK, not in OBS. Changes show on stream straight away.</p>
+<h3>Setting it up</h3>
+<ol>
+<li>Pick a <strong>Stream size</strong>: 1080p, 1440p or 4K. Changing it later scales every box to match.</li>
+<li>Tick the tools you want on it.</li>
+<li>Arrange the boxes on the picture.</li>
+<li>Copy the URL under <strong>Add it to your stream</strong> and add one browser source in OBS at the same size as your stream.</li>
+</ol>
+<h3>More than one</h3>
+<p>Click <strong>+ New</strong> to make another Master Overlay with its own tools, layout and URL, and put a different one in each scene. <strong>Make a copy</strong> starts a new one from the one you are on. The first one keeps the plain URL, so older setups keep working.</p>
+<h3>Arranging the boxes</h3>
+<ul>
+<li>Drag a box to move it. Drag the square on its corner to resize it.</li>
+<li>Boxes snap to the centre and edges of the stream and to the edges and centres of other boxes. A pink line shows what it snapped to. Hold <strong>Alt</strong> while dragging to place it freely.</li>
+<li>Click a box, then use the <strong>arrow keys</strong> to move it 1 px at a time, or 5 px with <strong>Shift</strong> held. While you are typing in a box on the left, the arrow keys stay with that box.</li>
+<li>Tick <strong>Centre lines</strong> above the picture to see the middle of the stream, with fainter lines at the thirds.</li>
+<li>Click a box, or its name in the list, to type its exact position and size. <strong>Centre left to right</strong> and <strong>Centre top to bottom</strong> centre it on the stream.</li>
+<li>Boxes can go past the edge of the stream, for anything that should sit partly off screen. If one gets lost, click ↺ beside its name.</li>
+</ul>
+<h3>One box per part</h3>
+<p>Goals, Check-ins, Chat, Counters and D.I.Y widgets come in parts. Click <strong>Pick</strong> beside one to see its parts, and each part you tick gets its own box, so each can sit in its own spot.</p>
+<ul>
+<li><strong>Goals</strong>: one box per goal bar, or <strong>All goals in one box</strong>.</li>
+<li><strong>Check-ins</strong>: <strong>First Claim</strong> and <strong>Check-in cards</strong> apart, or both together.</li>
+<li><strong>Chat</strong>: any of your chat boxes from the Chat tab.</li>
+<li><strong>Counters</strong>: one box per counter, or <strong>All counters in one box</strong>.</li>
+<li><strong>D.I.Y widgets</strong>: one box per widget.</li>
+</ul>
+<p>A newly ticked part that would land exactly on top of another box of the same tool is moved a little, so you can grab both. Click <strong>Done</strong> to fold the list back to just the parts that are on.</p>
+<h3>Off on stream</h3>
+<p>An overlay switched off in Settings, or with the overlay chat command, shows <strong>Off on stream</strong> in the list and is dimmed on the picture. It stays hidden on stream until it is switched back on. Click the label to switch it back on.</p>
+<h3>Which box is in front</h3>
+<p>Drag a row up or down the list by its grip. The top of the list is in front, so it covers anything below it where boxes overlap. A tool with parts moves with all its boxes.</p>
+<h3>Shadows cut off</h3>
+<p>A box only shows what fits inside it, so a drop shadow that reaches past the edge gets cut off. Click the box and tick <strong>Leave room for shadows</strong> to give it extra room on every side.</p>
+<div class="tip">The Commands overlay is not part of the Master Overlay. It always needs its own browser source.</div>
+</div>
 </section>
 
 <!-- ───────────────────────── SETTINGS ───────────────────────── -->
 <section id="settings">
   <h2><span class="ico">🔧</span>Settings</h2>
   <p class="what">Connections, profiles, and app-wide stuff.</p>
+<div class="v-focused">
   <table>
     <tr><th>Card</th><th>What it's for</th></tr>
     <tr><td>About</td><td>Version, <b>Check for updates</b>, and this guide.</td></tr>
@@ -806,6 +1432,7 @@ mark{background:rgba(167,139,250,.35);color:inherit;border-radius:3px}
     <tr><td>Stream marker hotkey</td><td>Change or turn off <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>M</kbd>.</td></tr>
     <tr><td>Profiles</td><td>Whole setups saved by name. See below.</td></tr>
     <tr><td>Tool Availability</td><td>Turn tools off. Viewers get your message.</td></tr>
+    <tr><td>Overlays on Stream</td><td>Hide an overlay on stream without removing it from OBS. Chat can do it too with <code>!overlay goals off</code>; pick who is allowed.</td></tr>
     <tr><td>Command Manual</td><td>Copies every command for Discord, grouped by who can use them.</td></tr>
     <tr><td>Ignore List</td><td>One name per line. Ignored everywhere. Great for bots.</td></tr>
     <tr><td>Blocked Words</td><td>Hidden from anything SPARK says or shows. End with <code>*</code> to catch longer words.</td></tr>
@@ -822,6 +1449,53 @@ mark{background:rgba(167,139,250,.35);color:inherit;border-radius:3px}
     </ul>
   </div></details>
   <div class="warn">Tool turned off? Redeems still spend points. Turn the reward off in Twitch too.</div>
+</div>
+<div class="v-detailed">
+<h3>About and updates</h3>
+<p>SPARK checks GitHub for a new release shortly after it starts and shows you what changed if there is one. <strong>Not now</strong> hides that version until the next one. <strong>Check for updates</strong> asks straight away and tells you the result either way, including the reason if it could not ask. <strong>Open the SPARK guide</strong> opens this page.</p>
+<h3>Twitch connection and bot account</h3>
+<ul>
+<li><strong>Twitch Connection</strong>: your Client ID, Connect, Reconnect Chat and Log out. When SPARK needs a new Twitch permission, use Log out and connect again; a plain reconnect keeps the old permissions.</li>
+<li><strong>Bot Account</strong> (optional): a second account that talks for SPARK in chat. Sign in as the bot in a private browser window, and make the bot a mod in your channel.</li>
+</ul>
+<h3>Sounds, accent colour and hotkey</h3>
+<ul>
+<li><strong>Sounds</strong>: the most sounds that can play at once. Extra sounds are skipped, not queued.</li>
+<li><strong>Accent colour</strong>: SPARK's own colour. It never changes your overlays. <strong>Your own</strong> picks any colour.</li>
+<li><strong>Stream marker hotkey</strong>: change or turn off <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>M</kbd>.</li>
+</ul>
+<h3>Profiles</h3>
+<p>A profile is a whole SPARK setup saved under a name. Keep one for a quiet stream, one for co-working, one with everything switched on, and swap between them instead of rebuilding each time.</p>
+<ul>
+<li>The profile you are on saves as you go. There is no separate save step.</li>
+<li><strong>Add copy of current</strong> starts from how SPARK is set up right now, which is usually what you want. <strong>Add empty</strong> starts at the defaults.</li>
+<li><strong>Switch to</strong> loads a profile. <strong>Duplicate</strong>, <strong>Rename</strong> and ✕ do what they say. You cannot delete the profile you are on, or the last one left.</li>
+<li>Switching restarts the SPARK window, which takes a moment. Overlays in OBS reconnect on their own. Nothing is lost: the setup you are leaving is saved first.</li>
+<li>Shared by every profile: your Twitch connection, check-in counts, the credits chatter history and the ignore list.</li>
+</ul>
+<h3>Tool Availability</h3>
+<p>Turn a tool off and it stops answering chat commands and channel point redeems. Viewers who try get the message you set next to it. Changes save the moment you tick a box. Redeems still spend the viewer's points while a tool is off, so turn the reward off in Twitch too if you want it fully stopped.</p>
+<h3>Overlays on Stream</h3>
+<p>Untick an overlay to hide it on stream. It stays in OBS and on your Master Overlays, and comes straight back when you tick it again, with no need to refresh anything. SPARK's own previews still show it, so you can keep styling it. <strong>All on</strong> and <strong>All off</strong> switch every overlay at once.</p>
+<p>Chat can switch overlays too. With <strong>Let chat switch overlays on and off</strong> ticked:</p>
+<ul>
+<li><code>!overlay goals off</code> hides the goals, <code>!overlay goals on</code> brings them back. <code>!overlay off goals</code> works too.</li>
+<li><code>!overlay all off</code> and <code>!overlay all on</code> switch every overlay.</li>
+<li>The names to use are listed under the command box, like <code>goals</code>, <code>chat</code>, <code>counters</code>, <code>checkins</code>, <code>np</code> for Now Playing and <code>diy</code> for D.I.Y widgets.</li>
+<li><strong>Who can use it</strong>: Broadcaster only, Mods, VIPs, Subs, Followers or Everyone. Each choice also lets in everyone above it. Everyone means anyone in chat could hide your overlays mid-stream, so SPARK warns you.</li>
+<li>You can rename the command, and untick <strong>Reply in chat</strong> to switch quietly.</li>
+</ul>
+<h3>Command Manual</h3>
+<p><strong>Copy Manual</strong> copies every chat command SPARK answers to, ready to paste into Discord, grouped into Everyone, Followers, Subscribers, VIPs, Mods and Broadcaster. It includes the built-in commands from every tab and your own commands. Pick <strong>Only commands that are switched on</strong> or <strong>All commands</strong>. Your own commands show their <strong>What it does</strong> line. A Discord message holds 2000 characters, so a longer manual is split and you get a button for each part.</p>
+<h3>Ignore list, blocked words and fonts</h3>
+<ul>
+<li><strong>Bot / User Ignore List</strong>: one name per line. These people are ignored everywhere, which is great for bots.</li>
+<li><strong>Blocked Words</strong>: hidden from anything SPARK says or shows. End a word with * to catch longer words that start with it.</li>
+<li><strong>Custom Fonts</strong>: add .ttf, .otf, .woff or .woff2 files. They show in every font list and in OBS.</li>
+</ul>
+<h3>Backup and Restore</h3>
+<p>Export writes a file holding your lists, goals, check-in counts and settings, including every profile. Twitch tokens are left out, so on a new PC you reconnect once and everything else is already there.</p>
+</div>
 </section>
 
 <!-- ───────────────────────── ALL COMMANDS ───────────────────────── -->
@@ -850,6 +1524,7 @@ mark{background:rgba(167,139,250,.35);color:inherit;border-radius:3px}
     <tr><td><code>!addbirthday</code> <code>!birthday</code> <code>!delbirthday</code></td><td>Dates (one set per date type)</td><td><span class="who all">Everyone</span></td></tr>
     <tr><td><code>!release</code></td><td>Next countdown, or <code>!release word</code></td><td><span class="who all">Everyone</span></td></tr>
     <tr><td><code>!addcom</code> <code>!editcom</code> <code>!delcom</code></td><td>Manage commands from chat</td><td><span class="who mod">Mods</span></td></tr>
+    <tr><td><code>!overlay goals off</code></td><td>Switch an overlay on or off, or <code>all</code></td><td><span class="who">Set by you</span></td></tr>
   </table>
 </section>
 
@@ -857,6 +1532,13 @@ mark{background:rgba(167,139,250,.35);color:inherit;border-radius:3px}
 <section id="fixes">
   <h2><span class="ico">🩹</span>Fixes for common problems</h2>
   <p class="what">Something not working? Check here first.</p>
+  <details><summary>Overlays show up late or load slowly</summary><div>
+    <p>Browsers, OBS included, only keep 6 connections open to SPARK at once. Each separate SPARK browser source uses one, so with more than 6 the rest wait their turn.</p>
+    <ul>
+      <li>Check the <b>Overlays</b> number at the top of SPARK. Over 6? That's likely it.</li>
+      <li>Put your tools on a <a href="#master">Master Overlay</a>. It uses one connection for every tool on it.</li>
+    </ul>
+  </div></details>
   <details><summary>Overlay is late in OBS but fine elsewhere</summary><div>
     <p>Add <code>--disable-background-timer-throttling</code> to your OBS shortcut. Steps in <a href="#obs">Overlays in OBS</a>.</p>
   </div></details>
@@ -925,12 +1607,37 @@ mark{background:rgba(167,139,250,.35);color:inherit;border-radius:3px}
   });
   paint();
 
+  // ── Focused / Detailed, remembered in this browser. Focused is the default. ──
+  var MODE_KEY = 'spark-guide-mode';
+  var mode = 'focused';
+  try{ if(localStorage.getItem(MODE_KEY) === 'detailed') mode = 'detailed'; }catch(e){}
+  var modeBtns = Array.prototype.slice.call(document.querySelectorAll('.modes button'));
+  function hiddenClass(){ return mode === 'detailed' ? 'v-focused' : 'v-detailed'; }
+  function applyMode(){
+    document.body.classList.toggle('mode-focused', mode === 'focused');
+    document.body.classList.toggle('mode-detailed', mode === 'detailed');
+    modeBtns.forEach(function(b){
+      var on = b.dataset.mode === mode;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+  applyMode();
+
   // ── Search ──
   var sections = Array.prototype.slice.call(document.querySelectorAll('main section'));
   var links = Array.prototype.slice.call(document.querySelectorAll('nav a[href^="#"]'));
   var search = document.getElementById('search');
   var openedBySearch = [];
-  sections.forEach(function(s){ s._text = s.textContent.toLowerCase(); });
+  // Only the words of the version on screen count, so a match is always
+  // something the reader can see.
+  function shownText(s){
+    var c = s.cloneNode(true);
+    c.querySelectorAll('.' + hiddenClass()).forEach(function(n){ n.remove(); });
+    return c.textContent.toLowerCase();
+  }
+  function indexText(){ sections.forEach(function(s){ s._text = shownText(s); }); }
+  indexText();
   function clearMarks(){
     document.querySelectorAll('main mark').forEach(function(m){
       var t = document.createTextNode(m.textContent);
@@ -942,7 +1649,7 @@ mark{background:rgba(167,139,250,.35);color:inherit;border-radius:3px}
     var walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, null);
     var hits = [], n;
     while((n = walker.nextNode())){
-      if(n.parentNode.closest('script,style')) continue;
+      if(n.parentNode.closest('script,style,.' + hiddenClass())) continue;
       if(n.nodeValue.toLowerCase().indexOf(q) >= 0) hits.push(n);
     }
     hits.forEach(function(t){
@@ -986,6 +1693,17 @@ mark{background:rgba(167,139,250,.35);color:inherit;border-radius:3px}
   }
   var t = null;
   search.addEventListener('input', function(){ clearTimeout(t); t = setTimeout(run, 120); });
+  modeBtns.forEach(function(b){
+    b.addEventListener('click', function(){
+      if(b.dataset.mode === mode) return;
+      mode = b.dataset.mode;
+      try{ localStorage.setItem(MODE_KEY, mode); }catch(e){}
+      clearMarks();
+      applyMode();
+      indexText();
+      run();
+    });
+  });
   document.addEventListener('keydown', function(e){
     if(e.key === '/' && document.activeElement !== search){ e.preventDefault(); search.focus(); search.select(); }
     if(e.key === 'Escape' && document.activeElement === search){ search.value = ''; run(); search.blur(); }

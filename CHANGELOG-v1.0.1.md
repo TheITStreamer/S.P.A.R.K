@@ -2,6 +2,10 @@
 
 **Before you start:** no reconnect needed. Nothing here asks Twitch for new permissions.
 
+### Overlays showing up late
+
+- **Fixed** - Overlays could show up late, or load slowly, once more than a handful were open. Browsers (OBS included) only keep 6 connections open to one server, and every SPARK overlay held one while waiting for events, so the rest had to wait in line. A Master Overlay now uses one connection for all the tools on it, however many there are.
+
 ### New: the SPARK guide
 
 - **Added** - **Open the SPARK guide** in Settings, under About. It opens in your web browser and covers setup, every tab, every chat command and fixes for common problems.
@@ -46,3 +50,5 @@
 
 - If a SPARK overlay shows up late in OBS but on time in a normal browser, add `--disable-background-timer-throttling` to the end of your OBS shortcut's Target, after the closing quote, and open OBS from that shortcut. The guide has the steps.
 - The Master Overlay browser source should match the stream size you pick on the Master Overlay tab (1920 × 1080 for 1080p).
+- Running more than a few SPARK tools? Put them on one Master Overlay instead of separate browser sources. Separate sources still use one connection each.
+- The **Overlays** number at the top of SPARK counts open connections. If it sits at 6 while OBS is open, OBS has hit its limit and some overlays are waiting.

@@ -794,7 +794,7 @@ const SLOW_WAITS = [
   [120,'2 minutes'],
 ];
 
-// Ad lengths Twitch accepts, in the steps Kyle asked for.
+// Ad lengths Twitch accepts, in the steps requested.
 const AD_LENGTHS = [
   [30,  '30s'],  [60,  '1m'],   [90,  '1m 30s'],
   [120, '2m'],   [150, '2m 30s'],[180, '3m'],

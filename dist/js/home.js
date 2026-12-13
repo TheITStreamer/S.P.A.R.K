@@ -16,7 +16,7 @@ import { store } from './store.js';
 import { $, esc } from './utils.js';
 import { selectTab } from './tab-chrome.js';
 import { toast, uiConfirm } from './ui.js';
-import { songSnapshot, removeQueuedSong, quickAddSong } from './songrequest-tab.js';
+import { songSnapshot, removeQueuedSong, quickAddSong, musicControl } from './songrequest-tab.js';
 import { commandExists, runCommandAsBroadcaster } from './commands-tab.js';
 
 const { invoke } = window.__TAURI__.core;
@@ -170,6 +170,8 @@ function wire(){
   // The x on an "up next" row. The list is rebuilt every 2 seconds, so the
   // click is caught on the box rather than on each button.
   $('hmMusic').addEventListener('click', e => {
+    const ctl = e.target && e.target.closest ? e.target.closest('button[data-music]') : null;
+    if(ctl){ pressMusic(ctl.dataset.music); return; }
     const b = e.target && e.target.closest ? e.target.closest('button[data-rmq]') : null;
     if(!b) return;
     removeQueuedSong(b.dataset.rmq);
@@ -345,6 +347,15 @@ function setButtons(buttons){
 }
 
 function errText(e){ return String(e && e.message ? e.message : e); }
+
+// Previous, play/pause and next, sent straight to Pear Desktop.
+async function pressMusic(cmd){
+  try{
+    await musicControl(cmd);
+  }catch(e){
+    setText('hmSongMsg', 'Could not reach Pear Desktop. Check it is open and its API Server plugin is on (' + errText(e) + ').');
+  }
+}
 
 // ── Wheel popup ──
 // Presses the Wheel tab's own Spin button, so the spin goes through exactly
@@ -695,12 +706,19 @@ function paintMusic(){
   let s = null;
   try{ s = songSnapshot(); }catch(e){}
   let html;
+  const playing = !!(s && s.playing);
+  const controls = `<div class="hm-np-ctl">
+      <button type="button" class="btn-sm btn-ghost" data-music="previous" title="Previous song" aria-label="Previous song">&#9198;</button>
+      <button type="button" class="btn-sm" data-music="${playing ? 'pause' : 'play'}" title="${playing ? 'Pause' : 'Play'}">${playing ? '&#9208; Pause' : '&#9654; Play'}</button>
+      <button type="button" class="btn-sm btn-ghost" data-music="next" title="Next song" aria-label="Next song">&#9197;</button>
+    </div>`;
   const rows = list => list.map((x, i) =>
     `<div class="hm-np-row"><span class="n">${i + 1}</span><span class="t">${esc(x.title)}</span><span class="r">${esc(x.requester || '')}</span>`
     + `<button type="button" class="hm-np-x" data-rmq="${esc(x.id)}" title="Remove from queue">&#x2715;</button></div>`).join('');
   if(!s || !s.title){
     const q = (s && s.upcoming) || [];
     html = `<div class="hm-empty">Nothing playing. Connect Pear Desktop in Song Request to see your music here.</div>`
+      + controls
       + (q.length ? `<div class="hm-np-q">In the queue</div>${rows(q.slice(0, UPCOMING_MAX))}` : '');
   } else {
     const pct = s.duration ? Math.min(100, Math.round(100 * s.position / s.duration)) : 0;
@@ -711,6 +729,7 @@ function paintMusic(){
       <div class="hint" style="margin-top:2px">${esc(s.artist || '')}${s.requester ? ' · requested by ' + esc(s.requester) : ''}${s.playing ? '' : ' · paused'}</div>
       <div class="hm-np-bar"><div style="width:${pct}%"></div></div>
       <div class="hm-np-time"><span>${fmtClock(s.position)}</span><span>${fmtClock(s.duration)}</span></div>
+      ${controls}
       <div class="hm-np-q">${up.length ? 'Up next' : 'Nothing queued'}</div>
       ${rows(up)}
       ${more > 0 ? `<div class="hint">and ${more} more</div>` : ''}`;

@@ -1,5 +1,5 @@
 import { store, toolEnabled, toolBlocked } from './store.js';
-import { $, esc, renderOverlayBar } from './utils.js';
+import { $, esc, renderOverlayBar, renderPartPicker } from './utils.js';
 import { fontOptionsHtml } from './fonts.js';
 import { drawGoalBar, loadGoogleFont } from './bar-renderer.js';
 import { playSound as playAudioFile } from './audio.js';
@@ -28,12 +28,21 @@ const THEMES = {
 let bars = [];
 let saveTimer = null;
 function uid(){ return Math.random().toString(36).slice(2,10); }
+let refreshPartPicker = ()=>{};
+
+// The Master Overlay tab lists each goal so it can have its own box.
+function shareParts(){
+  store.goals = { ...(store.goals||{}), bars };
+  refreshPartPicker();
+  window.dispatchEvent(new CustomEvent('spark-parts-changed', { detail:{ tool:'goals' } }));
+}
 
 // ── Persist ───────────────────────────────────────────────────────────────────
 function persist(){
   clearTimeout(saveTimer);
   saveTimer = setTimeout(()=>{ invoke('save_goals',{data:{bars}}); }, 200);
   pushOverlay();
+  shareParts();
 }
 
 function pushOverlay(){
@@ -509,6 +518,8 @@ function buildLeft(){
   });
 
   renderOverlayBar('goOverlayMode','goOverlayUrl','goCopyUrl','goals',store.overlayUrls);
+  refreshPartPicker = renderPartPicker('goOverlayUrl','goals','only',
+    ()=>[{ v:'', l:'All goals' }].concat(bars.map(b=>({ v:String(b.id), l:b.name||'Goal' }))));
   renderBarList();
   renderRightPreview();
 }

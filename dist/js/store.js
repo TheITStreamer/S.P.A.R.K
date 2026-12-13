@@ -148,6 +148,7 @@ export const MASTER_TOOL_DEFS = [
   { id:'chat',       label:'Chat' },
   { id:'counters',   label:'Counters' },
   { id:'srqueue',    label:'Song queue' },
+  { id:'credits',    label:'Credits' },
 ];
 
 export function masterTools(){
