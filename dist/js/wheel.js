@@ -17,6 +17,9 @@ export function defaultThemeNames(){ return Object.keys(THEMES); }
 // angle: rotation radians.
 export function drawWheel(ctx, size, items, colors, angle){
   const c = size/2;
+  // Text sizes are set for a 600 px wheel and grow with a bigger one, so a
+  // bigger browser source gives bigger, easier to read names.
+  const k = Math.max(1, size/600);
   const margin = Math.max(56, size*0.16);
   const r = c - margin;
   ctx.clearRect(0,0,size,size);
@@ -37,17 +40,18 @@ export function drawWheel(ctx, size, items, colors, angle){
 
     let placed = false;
     let label = item.name.length > 24 ? item.name.slice(0,23)+'…' : item.name;
-    const innerEdge = r*0.12 + 10;
-    const maxLen = r - 14 - innerEdge;
-    for(let fs = 18; fs >= 9; fs--){
+    const pad = 14*k;
+    const innerEdge = r*0.12 + 10*k;
+    const maxLen = r - pad - innerEdge;
+    for(let fs = Math.round(18*k); fs >= 9; fs--){
       ctx.font = 'bold ' + fs + 'px Georgia';
       const w = ctx.measureText(label).width;
       if(w > maxLen) continue;
-      const thickness = 2 * (r - 14 - w) * Math.tan(seg/2);
+      const thickness = 2 * (r - pad - w) * Math.tan(seg/2);
       if(fs * 1.15 <= thickness){
         ctx.save(); ctx.translate(c,c); ctx.rotate(start + seg/2);
         ctx.textAlign = 'right'; ctx.fillStyle = pickInk(col);
-        ctx.fillText(label, r - 14, fs*0.35);
+        ctx.fillText(label, r - pad, fs*0.35);
         ctx.restore();
         placed = true; break;
       }
@@ -56,14 +60,14 @@ export function drawWheel(ctx, size, items, colors, angle){
     start += seg;
   });
 
-  ctx.font = 'bold 11px Georgia';
+  ctx.font = 'bold ' + Math.round(11*k) + 'px Georgia';
   callouts.forEach(co=>{
     const cos = Math.cos(co.mid), sin = Math.sin(co.mid);
-    const x1 = c + cos*(r+12), y1 = c + sin*(r+12);
-    const x2 = c + cos*(r+26), y2 = c + sin*(r+26);
-    ctx.strokeStyle = co.col; ctx.lineWidth = 2;
+    const x1 = c + cos*(r+12*k), y1 = c + sin*(r+12*k);
+    const x2 = c + cos*(r+26*k), y2 = c + sin*(r+26*k);
+    ctx.strokeStyle = co.col; ctx.lineWidth = 2*k;
     ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
-    const ah = 6;
+    const ah = 6*k;
     ctx.fillStyle = co.col;
     ctx.beginPath();
     ctx.moveTo(x1,y1);
@@ -72,13 +76,13 @@ export function drawWheel(ctx, size, items, colors, angle){
     ctx.closePath(); ctx.fill();
 
     const lines = wrapLabel(co.item.name, 13, 3);
-    const lineH = 13;
-    let ty0 = c + sin*(r+30) + 4 - (lines.length-1)*lineH/2;
+    const lineH = 13*k;
+    let ty0 = c + sin*(r+30*k) + 4*k - (lines.length-1)*lineH/2;
     ty0 = Math.min(Math.max(ty0, 12), size - 4 - (lines.length-1)*lineH);
     ctx.textAlign = cos >= 0 ? 'left' : 'right';
     lines.forEach((line, li)=>{
       const lw = ctx.measureText(line).width;
-      let tx = c + cos*(r+30);
+      let tx = c + cos*(r+30*k);
       tx = cos >= 0 ? Math.min(tx, size - lw - 4) : Math.max(tx, lw + 4);
       ctx.fillText(line, tx, ty0 + li*lineH);
     });

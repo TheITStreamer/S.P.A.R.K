@@ -9,87 +9,218 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:transparent;overf
 #app.visible{opacity:1}
 #counter{position:fixed;top:20px;right:24px;font-size:1.1rem;color:#fff;background:rgba(0,0,0,.55);padding:8px 16px;border-radius:99px;opacity:0;transition:opacity .3s}
 #counter.show{opacity:1}
-#slotWrap{background:rgba(0,0,0,.7);border:3px solid #ffc83d;border-radius:16px;padding:20px 40px;min-width:340px;text-align:center;overflow:hidden;display:none}
+#slotWrap{text-align:center;overflow:hidden;display:none;box-sizing:border-box;max-width:calc(100vw - 20px)}
 #slotWrap.show{display:block}
-#slotReel{font-size:2rem;font-weight:800;color:#fff;height:2.6rem;overflow:hidden;position:relative}
-#slotName{position:absolute;width:100%;text-align:center;transition:transform .08s linear}
-#winnerBox{display:none;text-align:center}
+#slotTitle{font-size:.45em;letter-spacing:.2em;text-transform:uppercase;margin-bottom:8px}
+#slotReel{font-weight:800;height:1.3em;line-height:1.3em;overflow:hidden;position:relative}
+#slotName{position:absolute;width:100%;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#winnerBox{display:none;text-align:center;box-sizing:border-box;max-width:calc(100vw - 20px)}
 #winnerBox.show{display:block}
-#winnerTitle{font-size:1rem;color:#ffc83d;letter-spacing:.2em;text-transform:uppercase;margin-bottom:8px}
-#winnerName{font-size:3rem;font-weight:800;color:#fff;text-shadow:0 0 30px #ffc83d}
+#winnerTitle{letter-spacing:.2em;text-transform:uppercase;margin-bottom:8px}
+#winnerName{font-weight:800;overflow-wrap:anywhere}
+#notices{position:fixed;left:0;right:0;display:flex;flex-direction:column;align-items:center;gap:8px;padding:16px;pointer-events:none;box-sizing:border-box}
+#notices.pos-top{top:0}
+#notices.pos-bottom{bottom:0;flex-direction:column-reverse}
+#notices.pos-middle{top:50%;transform:translateY(-50%)}
+.notice{padding:8px 18px;max-width:100%;box-sizing:border-box;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:0;transform:translateY(8px);transition:opacity .35s ease,transform .35s ease}
+.notice.in{opacity:1;transform:none}
 </style>
 </head>
 <body>
 <div id="app">
-  <div id="counter"></div>
   <div id="slotWrap">
+    <div id="slotTitle"></div>
     <div id="slotReel"><div id="slotName"></div></div>
   </div>
   <div id="winnerBox">
-    <div id="winnerTitle">🎉 Winner 🎉</div>
+    <div id="winnerTitle"></div>
     <div id="winnerName"></div>
   </div>
 </div>
+<div id="counter"></div>
+<div id="notices" class="pos-bottom"></div>
 <script type="module">
 import { setTool, on, startPolling } from '/js/overlay-common.js';
 
 const appEl=document.getElementById('app');
 const counter=document.getElementById('counter');
 const slotWrap=document.getElementById('slotWrap');
+const slotTitle=document.getElementById('slotTitle');
 const slotName=document.getElementById('slotName');
 const winnerBox=document.getElementById('winnerBox');
+const winnerTitle=document.getElementById('winnerTitle');
 const winnerName=document.getElementById('winnerName');
-let fadeTimer=null;
+const notices=document.getElementById('notices');
+let fadeTimer=null, tickTimer=null;
 
-setTool('giveaway');
-on('_snapshot',snap=>{
-  if(!snap) return;
-  if(snap.showCount&&snap.entrantCount>0){
-    counter.textContent=snap.entrantCount+' entrant'+(snap.entrantCount!==1?'s':'');
-    counter.classList.toggle('show',snap.open);
-  }
-});
-on('giveaway_state',ev=>{
-  const s=ev.state||{};
+// Used until SPARK sends the saved look.
+const DEFAULT_LOOK={
+  font:'',
+  draw:{ title:'Drawing a winner', bg:'#000000', bgOpacity:70, borderColor:'#ffc83d', borderWidth:3, radius:16, textColor:'#ffffff', titleColor:'#ffc83d', fontSize:32, width:340 },
+  winner:{ title:'🎉 Winner 🎉', titleColor:'#ffc83d', nameColor:'#ffffff', glow:true, glowColor:'#ffc83d', titleSize:16, nameSize:48, showBox:false, bg:'#000000', bgOpacity:70, borderColor:'#ffc83d', borderWidth:0, radius:16 },
+  notice:{ enabled:false, text:'{user} entered the giveaway!', position:'bottom', seconds:3, bg:'#000000', bgOpacity:75, textColor:'#ffffff', borderColor:'#ffc83d', borderWidth:2, radius:99, fontSize:20 },
+};
+let look=merge(DEFAULT_LOOK, {});
+
+function merge(base, over){
+  const out={};
+  Object.keys(base).forEach(k=>{
+    const b=base[k], o=over && over[k];
+    if(b && typeof b==='object' && !Array.isArray(b)) out[k]=merge(b, o||{});
+    else out[k]=(o===undefined||o===null) ? b : o;
+  });
+  return out;
+}
+
+function rgba(hex, pct){
+  const m=/^#?([0-9a-f]{6})$/i.exec(String(hex||''));
+  if(!m) return 'transparent';
+  const n=parseInt(m[1],16);
+  return `rgba(${n>>16},${(n>>8)&255},${n&255},${Math.max(0,Math.min(100,Number(pct)||0))/100})`;
+}
+function num(v, lo, hi, d){ const n=Number(v); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; }
+
+const NOT_ON_GOOGLE=new Set(['Segoe UI','Georgia']);
+function loadFont(font){
+  if(!font || NOT_ON_GOOGLE.has(font)) return;
+  const id='gf-'+font.replace(/\s/g,'-');
+  if(document.getElementById(id)) return;
+  const l=document.createElement('link');
+  l.id=id; l.rel='stylesheet';
+  l.href=`https://fonts.googleapis.com/css2?family=${encodeURIComponent(font)}&display=swap`;
+  document.head.appendChild(l);
+}
+
+function boxCss(el, b){
+  el.style.background=rgba(b.bg, b.bgOpacity);
+  el.style.border=num(b.borderWidth,0,20,0)>0 ? `${num(b.borderWidth,0,20,0)}px solid ${b.borderColor}` : '0';
+  el.style.borderRadius=num(b.radius,0,200,0)+'px';
+}
+
+function applyLook(l){
+  look=merge(DEFAULT_LOOK, l||{});
+  loadFont(look.font);
+  document.body.style.fontFamily=look.font ? `'${look.font}', Georgia, serif` : 'Georgia, serif';
+
+  const d=look.draw;
+  boxCss(slotWrap, d);
+  slotWrap.style.padding='20px 40px';
+  slotWrap.style.minWidth=num(d.width,120,1800,340)+'px';
+  slotWrap.style.fontSize=num(d.fontSize,10,120,32)+'px';
+  slotWrap.style.color=d.textColor;
+  slotTitle.textContent=d.title||'';
+  slotTitle.style.display=d.title ? '' : 'none';
+  slotTitle.style.color=d.titleColor;
+
+  const w=look.winner;
+  if(w.showBox){ boxCss(winnerBox, w); winnerBox.style.padding='20px 40px'; }
+  else { winnerBox.style.background='transparent'; winnerBox.style.border='0'; winnerBox.style.padding='0'; }
+  winnerTitle.textContent=w.title||'';
+  winnerTitle.style.display=w.title ? '' : 'none';
+  winnerTitle.style.color=w.titleColor;
+  winnerTitle.style.fontSize=num(w.titleSize,8,80,16)+'px';
+  winnerName.style.color=w.nameColor;
+  winnerName.style.fontSize=num(w.nameSize,12,200,48)+'px';
+  winnerName.style.textShadow=(w.glow!==false && w.glowColor) ? `0 0 30px ${w.glowColor}` : 'none';
+
+  const n=look.notice;
+  notices.className='pos-'+(['top','middle','bottom'].includes(n.position) ? n.position : 'bottom');
+}
+
+function setCounter(s){
   if(s.showCount){
-    counter.textContent=(s.entrantCount||0)+' entrant'+((s.entrantCount||0)!==1?'s':'');
-    counter.classList.toggle('show',!!s.open);
-  } else {
-    counter.classList.remove('show');
-  }
-});
-on('giveaway_draw',ev=>{
-  if(fadeTimer){clearTimeout(fadeTimer);fadeTimer=null;}
-  const entries=ev.entries||['...'];
-  const winner=ev.winner||'???';
-  // show
+    const c=s.entrantCount||0;
+    counter.textContent=c+' entrant'+(c!==1?'s':'');
+    counter.classList.toggle('show', !!s.open && c>0);
+  } else counter.classList.remove('show');
+}
+
+function applyState(s){
+  if(!s) return;
+  if(s.look) applyLook(s.look);
+  setCounter(s);
+}
+
+function runDraw(entries, winner, seconds){
+  clearTimeout(fadeTimer); clearTimeout(tickTimer);
+  const names=(entries && entries.length) ? entries : ['...'];
   appEl.classList.add('visible');
   counter.classList.remove('show');
   winnerBox.classList.remove('show');
   slotWrap.classList.add('show');
-  // slot machine animation
-  let speed=60, ticks=0, maxTicks=40;
+  let speed=60, ticks=0;
+  const maxTicks=40;
   function tick(){
-    slotName.textContent=entries[Math.floor(Math.random()*entries.length)];
+    slotName.textContent=names[Math.floor(Math.random()*names.length)];
     ticks++;
     if(ticks<maxTicks){
       if(ticks>25) speed+=15;
-      setTimeout(tick,speed);
+      tickTimer=setTimeout(tick,speed);
     } else {
       slotName.textContent=winner;
-      setTimeout(()=>{
-        slotWrap.classList.remove('show');
-        winnerName.textContent=winner;
-        winnerBox.classList.add('show');
-        fadeTimer=setTimeout(()=>{
-          winnerBox.classList.remove('show');
-          appEl.classList.remove('visible');
-        },(ev.winner_seconds||8)*1000);
-      },1200);
+      tickTimer=setTimeout(()=>showWinner(winner, seconds),1200);
     }
   }
   tick();
-});
+}
+
+function showWinner(winner, seconds){
+  clearTimeout(fadeTimer);
+  appEl.classList.add('visible');
+  slotWrap.classList.remove('show');
+  winnerName.textContent=winner;
+  winnerBox.classList.add('show');
+  fadeTimer=setTimeout(()=>{
+    winnerBox.classList.remove('show');
+    appEl.classList.remove('visible');
+  },(seconds||8)*1000);
+}
+
+function fillText(t, v){
+  return String(t||'')
+    .replace(/\{user\}/gi, v.name||'')
+    .replace(/\{entries\}/gi, String(v.entries==null?'':v.entries))
+    .replace(/\{giveaway\}/gi, v.giveaway||'');
+}
+
+function showNotice(v, force){
+  const n=look.notice;
+  if(!n.enabled && !force) return;
+  const el=document.createElement('div');
+  el.className='notice';
+  boxCss(el, n);
+  el.style.color=n.textColor;
+  el.style.fontSize=num(n.fontSize,8,120,20)+'px';
+  el.textContent=fillText(n.text, v);
+  notices.appendChild(el);
+  while(notices.children.length>4) notices.firstElementChild.remove();
+  requestAnimationFrame(()=>requestAnimationFrame(()=>el.classList.add('in')));
+  setTimeout(()=>{
+    el.classList.remove('in');
+    setTimeout(()=>el.remove(),400);
+  }, num(n.seconds,1,30,3)*1000);
+}
+
+setTool('giveaway');
+on('_snapshot', snap=>applyState(snap));
+on('giveaway_state', ev=>applyState(ev.state||{}));
+on('giveaway_draw', ev=>runDraw(ev.entries, ev.winner||'???', ev.winner_seconds));
+on('giveaway_entry', ev=>showNotice(ev, false));
+
+// Test buttons on the Giveaway tab. Only the SPARK window holding this page in
+// its live preview sends these, so a test never reaches the stream.
+if(window.parent !== window){
+  window.addEventListener('message', e=>{
+    if(e.source !== window.parent) return;
+    const d=e.data;
+    if(!d || d.type!=='spark-ga-test') return;
+    if(d.look) applyLook(d.look);
+    const sample=['CoolViewer42','PixelPanda','MossWitch','NightOwl','TacoKnight','StarDust'];
+    if(d.kind==='draw') runDraw(sample, 'CoolViewer42', 6);
+    else if(d.kind==='winner') showWinner('CoolViewer42', 6);
+    else if(d.kind==='notice') showNotice({ name:'CoolViewer42', entries:3, giveaway:d.giveaway||'giveaway' }, true);
+  });
+}
 
 startPolling();
 </script>

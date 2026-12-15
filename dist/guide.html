@@ -281,7 +281,7 @@ body.mode-detailed .v-focused{display:none}
   <ol>
     <li>Type an item, click <b>Add</b>. Or paste a whole list in the bulk box.</li>
     <li>Or <b>Import</b> a .txt (one per line) or .csv (entry, then a weight from 1 to 16). SPARK asks: replace or add.</li>
-    <li>Pick a colour theme, or paste your own hex colours.</li>
+    <li>Pick a look under <b>Style</b>. <b>Customise every setting</b> takes your own hex colours.</li>
   </ol>
   <h3>Use it</h3>
   <ul>
@@ -289,6 +289,16 @@ body.mode-detailed .v-focused{display:none}
     <li><b>+</b> / <b>−</b> on an item changes its odds. Drag to reorder.</li>
     <li><b>Remove winner</b> takes the winner off after each spin.</li>
   </ul>
+  <h3>Chat commands</h3>
+  <p>Off until you switch them on under <b>Chat commands</b>. You can rename each one and pick who can use it.</p>
+  <table>
+    <tr><th>Chat</th><th>Does</th></tr>
+    <tr><td><code>!wheel</code></td><td>Lists every entry with its number and chance. Can post as an announcement.</td></tr>
+    <tr><td><code>!chance 5</code></td><td>Chance of entry 5</td></tr>
+    <tr><td><code>!setchance 5 2%</code></td><td>Sets entry 5 to 2%. The rest share what is left.</td></tr>
+    <tr><td><code>!addwheel Pizza</code></td><td>Adds an entry</td></tr>
+    <tr><td><code>!remove 5</code></td><td>Takes entry 5 off</td></tr>
+  </table>
   <details><summary>More</summary><div>
     <ul>
       <li><b>Saved Lists</b>: save a list, load it later.</li>
@@ -308,7 +318,20 @@ body.mode-detailed .v-focused{display:none}
 <li><strong>Import</strong> reads a .txt file with one entry per line, or a .csv file with an entry and then a weight from 1 to 16 on each line. SPARK asks each time whether to replace your list or add to it.</li>
 <li>Drag the handle to reorder items. The + and − buttons on each item raise or lower its odds.</li>
 <li>Save lists and load them again any time from <strong>Saved Lists</strong>.</li>
-<li>Pick a colour theme or paste your own hex colours.</li>
+<li>Pick a look under <strong>Style</strong>, or press <strong>Customise every setting</strong> and paste your own hex colours.</li>
+<li>The number beside each item is the one the chat commands use.</li>
+</ul>
+<h3>Chat commands</h3>
+<p>Each command is off until you switch it on under <strong>Chat commands</strong>. There you can rename it and tick who can use it. Mods and you skip the wait between uses.</p>
+<ul>
+<li><code>!wheel</code> lists every entry with its number and chance. A long list is split over several messages. Tick <strong>Post it as an announcement</strong> to make it stand out in chat.</li>
+<li><code>!chance 5</code> replies with the chance of entry 5.</li>
+<li><code>!setchance 5 2%</code> sets entry 5 to 2%. The other entries share the rest and keep their sizes compared with each other.</li>
+<li><code>!addwheel Pizza</code> adds an entry to the wheel.</li>
+<li><code>!remove 5</code> takes entry 5 off the wheel, and off the full list too.</li>
+<li>A number that isn't on the wheel gets a reply saying how many options remain.</li>
+<li>The names on the wheel grow with the browser source, so a bigger square source gives a bigger, easier to read wheel.</li>
+<li>If a winner is waiting to come off the wheel, it comes off as soon as any of these is used, so the numbers stay the same through the next spin.</li>
 </ul>
 <h3>Spinning</h3>
 <ul>
@@ -318,53 +341,70 @@ body.mode-detailed .v-focused{display:none}
 <li>You can set a sound that plays while the wheel spins, a winner sound, and a chat message that announces the winner.</li>
 </ul>
 <h3>OBS overlay</h3>
-<p>Copy the URL under the preview and add it as a Browser Source in OBS. If the wheel shows up late in OBS but on time everywhere else, see the <strong>?</strong> next to OBS Overlay, or <a href="#obs">Overlays in OBS</a>.</p>
+<p>Copy the URL under the preview and add it as a Browser Source in OBS. The wheel and its names grow with the source; keep it square, because the wheel uses the smaller of its width and height. If the wheel shows up late in OBS but on time everywhere else, see the <strong>?</strong> next to OBS Overlay, or <a href="#obs">Overlays in OBS</a>.</p>
 </div>
 </section>
 
 <!-- ───────────────────────── GIVEAWAY ───────────────────────── -->
 <section id="giveaway">
   <h2><span class="ico">🎁</span>Giveaway</h2>
-  <p class="what">Viewers type a word in chat to enter. You draw a winner.</p>
+  <p class="what">Viewers type a command in chat to enter. You draw a winner.</p>
 <div class="v-focused">
   <h3>Set it up</h3>
   <ol>
-    <li>Set the <b>Entry Word</b> (e.g. <code>!enter</code>).</li>
-    <li>Pick who can enter: subs, followers, or everyone.</li>
-    <li>Optional: multiple entries, a max per viewer, a cooldown, chat replies.</li>
+    <li>Each giveaway's name is its command. <b>+ New giveaway</b> makes another one.</li>
+    <li>Pick who can enter under <b>Entry rules</b>.</li>
+    <li>Optional: channel point rewards worth extra entries, chat replies, keep entries between streams, a drumroll and fanfare under <b>Sounds</b>.</li>
+    <li>Pick a <b>Style</b>. Try it with <b>Test draw</b> above the preview.</li>
   </ol>
   <h3>Run it</h3>
   <ol>
-    <li><b>Open Giveaway</b> → entries start.</li>
-    <li><b>Close Giveaway</b> → entries stop.</li>
-    <li><b>Draw Winner</b>. Every winner stays listed under Status.</li>
+    <li><b>Open</b> → entries start.</li>
+    <li><b>Close</b> → entries stop.</li>
+    <li><b>Draw winner</b>. More entries, better chance.</li>
   </ol>
   <table>
     <tr><th>Chat</th><th>Does</th><th>Who</th></tr>
-    <tr><td><code>!word</code></td><td>Enter (your entry word)</td><td><span class="who all">Set by you</span></td></tr>
-    <tr><td><code>!word open</code> / <code>close</code></td><td>Open or close it</td><td><span class="who mod">Mods</span></td></tr>
-    <tr><td><code>!draw</code></td><td>Draw a winner</td><td><span class="who mod">Mods</span></td></tr>
+    <tr><td><code>!name</code></td><td>Enter (the giveaway's name)</td><td><span class="who all">Set by you</span></td></tr>
+    <tr><td><code>!name open</code> / <code>close</code></td><td>Open or close it</td><td><span class="who mod">Mods</span></td></tr>
+    <tr><td><code>!name add viewer 3</code></td><td>Add entries by hand</td><td><span class="who mod">Mods</span></td></tr>
+    <tr><td><code>!name entries</code></td><td>How many entries you have</td><td><span class="who all">Everyone</span></td></tr>
+    <tr><td><code>!draw name</code></td><td>Draw a winner. Plain <code>!draw</code> if only one has entrants.</td><td><span class="who mod">Mods</span></td></tr>
   </table>
 </div>
 <div class="v-detailed">
 <h3>Overview</h3>
-<p>Run keyword giveaways where viewers enter by typing a word in chat.</p>
+<p>Run giveaways where viewers enter by typing a command in chat. You can have more than one at a time.</p>
 <h3>Setting up</h3>
 <ul>
-<li>Set the <strong>Entry Word</strong>. Viewers type this in chat to enter (for example <code>!enter</code>).</li>
-<li>Choose who can enter: subs only, followers only, or everyone.</li>
-<li>Allow multiple entries if you want, with a maximum per viewer and a cooldown between entries.</li>
-<li>Turn on chat responses to confirm entries in chat, with your own wording.</li>
+<li>Each giveaway's name is also its chat command: a giveaway called <code>raffle</code> is entered with <code>!raffle</code>. Names are one word, letters and numbers only. <strong>+ New giveaway</strong> makes another one, and clicking a giveaway's button switches to it.</li>
+<li><strong>Entry rules</strong>: who can enter from chat, and whether they can enter more than once, with a maximum and a wait between entries.</li>
+<li><strong>Channel point entries</strong>: link as many rewards as you like and set how many entries each one gives. They have their own limit per viewer, separate from chat. A redeem that comes in while the giveaway is closed, or would go over the limit, doesn't count. Rewards made with <strong>+ New reward</strong> on this tab get the points back when that happens; other rewards can't.</li>
+<li><strong>Keep entries between streams</strong> holds the list until you clear it, even when SPARK closes.</li>
+<li><strong>Take the winner out of the list after a draw</strong> lets you draw several different winners.</li>
+<li><strong>Chat replies</strong>: entries are confirmed in chat to start with. The other replies (not allowed, redeem didn't count, mod added someone) are off until you tick them. All of them use your own wording.</li>
 </ul>
 <h3>Running a giveaway</h3>
 <ul>
-<li>Click <strong>Open Giveaway</strong> to start taking entries.</li>
-<li>Click <strong>Close Giveaway</strong> to stop new entries.</li>
-<li>Click <strong>Draw Winner</strong> to pick a random entrant. Every winner from the session stays listed under <strong>Status</strong>, so nothing gets lost when the banner disappears.</li>
-<li>Mods can run it from chat with your entry word: <code>!word open</code>, <code>!word close</code> and <code>!draw</code>.</li>
+<li>Click <strong>Open</strong> to start taking entries and <strong>Close</strong> to stop them.</li>
+<li>Click <strong>Draw winner</strong>. Each entry is one ticket, so someone with 3 entries is three times as likely to win. Every winner from the session stays listed.</li>
+<li>Add someone by hand under <strong>Entrants</strong>, or a mod can type <code>!name add viewer 3</code>.</li>
+<li>Viewers can type <code>!name entries</code> to see how many entries they have. It always replies, even with the other chat replies off.</li>
+<li>Each entry is confirmed in chat with the viewer's entry count. Untick <strong>Confirm each entry in chat</strong> under <strong>Chat replies</strong> to stop it.</li>
+<li><strong>Sounds</strong>: an optional MP3 while it's picking (a drumroll) and one when the winner shows (a fanfare), each with its own volume.</li>
+<li><strong>Export…</strong> saves the list as .csv (names and entries, which the Wheel can import) or .txt (one name per line).</li>
+<li>Mods can run it from chat: <code>!name open</code>, <code>!name close</code> and <code>!draw name</code>. Plain <code>!draw</code> works when only one giveaway has entrants.</li>
+<li>A command's <strong>Trigger a SPARK tool</strong> step works on the giveaway picked in this tab.</li>
+</ul>
+<h3>Look</h3>
+<ul>
+<li>Pick a <strong>Style</strong> for the draw box and the winner.</li>
+<li>Tick <strong>Show a notice on screen when someone enters</strong> and write your own wording.</li>
+<li><strong>Customise every setting</strong> changes the headings, colours, sizes, borders and font of each part.</li>
+<li><strong>Test draw</strong> and <strong>Test entry notice</strong> above the preview try it out in SPARK only, never on stream.</li>
 </ul>
 <h3>OBS overlay</h3>
-<p>Copy the URL under the preview and add it as a Browser Source in OBS to show the winner on stream.</p>
+<p>Copy the URL under the preview and add it as a Browser Source in OBS to show the draw, the winner and the entry notices on stream.</p>
 </div>
 </section>
 
@@ -1519,8 +1559,10 @@ body.mode-detailed .v-focused{display:none}
     <tr><td><code>!mark</code></td><td>Stream marker, with optional note</td><td><span class="who mod">Mods</span></td></tr>
     <tr><td>Counter commands</td><td>Whatever you named them</td><td><span class="who">Set by you</span></td></tr>
     <tr><td><code>!goalname 5</code></td><td>Add to a custom goal</td><td><span class="who mod">Mods</span></td></tr>
-    <tr><td><code>!word</code></td><td>Enter the giveaway (your entry word)</td><td><span class="who">Set by you</span></td></tr>
-    <tr><td><code>!word open</code> <code>!word close</code> <code>!draw</code></td><td>Run the giveaway</td><td><span class="who mod">Mods</span></td></tr>
+    <tr><td><code>!name</code></td><td>Enter a giveaway (its name)</td><td><span class="who">Set by you</span></td></tr>
+    <tr><td><code>!name entries</code></td><td>How many entries you have</td><td><span class="who all">Everyone</span></td></tr>
+    <tr><td><code>!name open</code> <code>!name close</code> <code>!name add</code> <code>!draw name</code></td><td>Run a giveaway</td><td><span class="who mod">Mods</span></td></tr>
+    <tr><td><code>!wheel</code> <code>!chance</code> <code>!setchance</code> <code>!addwheel</code> <code>!remove</code></td><td>Wheel list, chances, add (off until switched on)</td><td><span class="who">Set by you</span></td></tr>
     <tr><td><code>!addbirthday</code> <code>!birthday</code> <code>!delbirthday</code></td><td>Dates (one set per date type)</td><td><span class="who all">Everyone</span></td></tr>
     <tr><td><code>!release</code></td><td>Next countdown, or <code>!release word</code></td><td><span class="who all">Everyone</span></td></tr>
     <tr><td><code>!addcom</code> <code>!editcom</code> <code>!delcom</code></td><td>Manage commands from chat</td><td><span class="who mod">Mods</span></td></tr>

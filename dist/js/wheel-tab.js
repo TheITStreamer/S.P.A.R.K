@@ -1,5 +1,7 @@
-import { store, toolBlocked, toolEnabled, liveSet } from './store.js';
-import { $, esc, flash, initDrag, renderOverlayBar } from './utils.js';
+import { store, toolBlocked, toolEnabled, liveSet, isIgnored } from './store.js';
+import { $, esc, flash, initDrag, renderOverlayBar, maskBlocked } from './utils.js';
+import { pickTilesHtml } from './kit.js';
+import { commandOwnerOutside } from './commands-tab.js';
 import { drawWheel, winningIndex, angleForIndex, THEMES, defaultThemeNames } from './wheel.js';
 import { playSound as playAudioFile } from './audio.js';
 import { uiAlert, uiConfirm, uiPrompt, undoToast, toast } from './ui.js';
@@ -23,6 +25,46 @@ let spinSoundSettings = { enabled:false, path:null };
 let announceSettings = { enabled:false, message:'🎉 The wheel landed on {winner}!' };
 let overlaySettings = { winnerSeconds:5 };
 let redeemSettings = { usePoints:true, anyReward:false, rewardId:'' };
+
+// ── Chat commands ─────────────────────────────────────────────────────────────
+//   !wheel              lists what is on the wheel, numbered, with each chance
+//   !chance 5           one entry's chance, by its number in that list
+//   !setchance 5 2%     sets entry 5 to 2%; the others share what is left and
+//                       keep their sizes compared with each other
+//   !addwheel Pizza     adds an entry
+//   !remove 5           takes entry 5 off the wheel
+// Each command has its own name, on/off switch and who-can-use-it ticks.
+const ROLES = [
+  { v:'broadcaster', l:'Broadcaster' },
+  { v:'mod',         l:'Mods' },
+  { v:'vip',         l:'VIPs' },
+  { v:'sub',         l:'Subscribers' },
+  { v:'follower',    l:'Followers' },
+  { v:'viewer',      l:'Viewers' },
+];
+const EVERYONE = { broadcaster:true, mod:true, vip:true, sub:true, follower:true, viewer:true };
+const MODS     = { broadcaster:true, mod:true, vip:false, sub:false, follower:false, viewer:false };
+const CMD_INFO = {
+  list:   { label:'List the wheel',   example:'',          what:'Posts every entry with its number and chance.' },
+  chance: { label:'Check a chance',   example:' 5',        what:'Replies with one entry\'s chance, picked by its number.' },
+  set:    { label:'Set a chance',     example:' 5 2%',     what:'Sets an entry\'s chance. The others share what is left.' },
+  add:    { label:'Add to the wheel', example:' Pizza',    what:'Adds an entry to the wheel.' },
+  remove: { label:'Remove from the wheel', example:' 5',   what:'Takes an entry off the wheel, picked by its number.' },
+};
+const CMD_KEYS = ['list','chance','set','add','remove'];
+function defaultChatCmds(){
+  return {
+    cooldown: 10,
+    list:   { word:'wheel',     enabled:false, roles:{ ...EVERYONE }, announce:false, color:'primary' },
+    chance: { word:'chance',    enabled:false, roles:{ ...EVERYONE } },
+    set:    { word:'setchance', enabled:false, roles:{ ...MODS } },
+    add:    { word:'addwheel',  enabled:false, roles:{ ...MODS } },
+    remove: { word:'remove',    enabled:false, roles:{ ...MODS } },
+  };
+}
+let chatCmds = defaultChatCmds();
+const cmdLastUsed = {};   // command key -> time it last ran
+const MAX_WEIGHT = 1e9, MIN_WEIGHT = 1e-9;
 
 const canvas = ()=> $('wCanvas');
 const ctx    = ()=> canvas().getContext('2d');
@@ -49,8 +91,7 @@ function syncFull(){
 
 // ── Import from file ───────────────────────────────────────────────────────────
 // .txt: one entry per line. .csv: entry in the first column, optional weight in
-// the second (a whole number from 1 to 16, the same top weight as the
-// wheel's own x2 button; anything else counts as 1). A first
+// the second (a whole number from 1 to 16; anything else counts as 1). A first
 // row whose second column is not a number, such as "name,weight", is taken as
 // a header and skipped. Blank lines and lines starting with # are ignored.
 
@@ -142,6 +183,7 @@ async function importFromFile(){
 // ── Persist ────────────────────────────────────────────────────────────────────
 let saveTimer = null;
 function persist(){
+  store.wheel = Object.assign(store.wheel || {}, { chatCmds });
   if(activeListName && lists[activeListName]){
     lists[activeListName].items = state.items;
     lists[activeListName].fullItems = state.fullItems;
@@ -155,7 +197,7 @@ function persist(){
       activeState:{ items:state.items, fullItems:state.fullItems, themeName:state.themeName,
         customColors:state.customColors, removeWinner:state.removeWinner },
       sound: soundSettings, spinSound: spinSoundSettings, announce: announceSettings,
-      overlaySettings, redeem: redeemSettings,
+      overlaySettings, redeem: redeemSettings, chatCmds,
     }});
     pushOverlay(); // debounced with the save — render() fires persist() constantly
   },120);
@@ -178,14 +220,27 @@ function render(){
   persist();
 }
 
+// Chance of each item as a percentage. Items without an explicit weight count as 1.
+function chances(){
+  const tw = state.items.reduce((s,it)=>s+(it.weight||1),0) || 1;
+  return state.items.map(it=>((it.weight||1)/tw)*100);
+}
+function pctText(p){
+  if(p>=99.95 && p<100) return '99.9';
+  if(p>=10 || Math.abs(p-Math.round(p))<0.05) return String(Math.round(p));
+  if(p>=1) return p.toFixed(1);
+  if(p>=0.1) return p.toFixed(1);
+  return p.toFixed(2);
+}
+
 function renderItemList(){
   const el = $('wItemList'); if(!el) return;
   if(!state.items.length){ el.innerHTML='<div class="hint">Wheel is empty.</div>'; return; }
-  const cols = colors(), tw = state.items.reduce((s,it)=>s+(it.weight||1),0);
+  const cols = colors(), pcts = chances();
   el.innerHTML = state.items.map((it,i)=>{
-    const p=((it.weight||1)/tw)*100; // items without an explicit weight count as 1
-    const pct=p>=1?p.toFixed(0):p>=0.1?p.toFixed(1):p.toFixed(2);
+    const pct=pctText(pcts[i]);
     return `<div class="item-row" data-i="${i}">
+      <span class="tag" title="Number used by the chat commands">${i+1}</span>
       <span class="drag-handle" data-i="${i}">⠿</span>
       <span class="swatch" style="background:${cols[i%cols.length]}"></span>
       <span class="item-name">${esc(it.name)}</span>
@@ -203,9 +258,19 @@ function renderItemList(){
   });
 }
 
+// ── Style tiles ────────────────────────────────────────────────────────────────
+function swatchHtml(cols){
+  return `<span class="pick-sample" style="display:flex;height:26px;padding:0;border-radius:6px;overflow:hidden">${
+    cols.slice(0,8).map(c=>`<span style="flex:1;background:${esc(c)}"></span>`).join('')}</span>`;
+}
+function themeTilesHtml(){
+  const tiles = defaultThemeNames().map(n=>({ id:n, name:n, sampleHtml:swatchHtml(THEMES[n]), on:!state.customColors?.length && state.themeName===n }));
+  if(state.customColors?.length) tiles.push({ id:'__custom', name:'Your own', sampleHtml:swatchHtml(state.customColors), on:true });
+  return pickTilesHtml(tiles);
+}
 function renderThemePreview(){
-  const el=$('wThemePreview'); if(!el) return;
-  el.innerHTML=colors().map(c=>`<div style="flex:1;background:${c}"></div>`).join('');
+  const el=$('wThemeTiles'); if(!el) return;
+  el.innerHTML=themeTilesHtml();
 }
 
 // ── Command-triggered actions ────────────────────────────────────────────────
@@ -319,6 +384,226 @@ function announceWinner(winnerName, redeemer){
   });
 }
 
+// ── Chat commands ──────────────────────────────────────────────────────────────
+const SAY_MAX = 500;   // Twitch's limit for one chat message or announcement
+
+function say(text){
+  if(!text || !store.twitch.connected) return;
+  invoke('twitch_send_chat_message', { message: text }).catch(()=>{});
+}
+
+// Long lists are split at the " | " between entries, never inside one.
+function sendList(text, parts){
+  const chunks = [];
+  let cur = text;
+  parts.forEach(p=>{
+    const add = (cur.endsWith(': ') ? '' : ' | ') + p;
+    if((cur + add).length > SAY_MAX && cur.length){ chunks.push(cur); cur = p; }
+    else cur += add;
+  });
+  if(cur) chunks.push(cur);
+  const c = chatCmds.list;
+  chunks.forEach(m=>{
+    const msg = m.slice(0, SAY_MAX);
+    if(c.announce) invoke('twitch_send_announcement', { message: msg, color: c.color || 'primary' }).catch(()=>{});
+    else say(msg);
+  });
+}
+
+async function allowed(roles, d){
+  const r = roles || {};
+  if(d.is_broadcaster) return true;
+  if(d.is_mod && r.mod) return true;
+  if(d.is_vip && r.vip) return true;
+  if(d.is_sub && r.sub) return true;
+  if(r.viewer) return true;
+  if(r.follower){
+    if(d.is_mod || d.is_sub || d.is_vip) return true;
+    try{ return await invoke('twitch_check_follower', { userId: d.user_id, broadcasterId: store.twitch.userId }); }
+    catch(e){ return false; }
+  }
+  return false;
+}
+
+// A winner waiting to come off the wheel goes now, so the numbers viewers
+// see stay the same through the next spin.
+function settlePending(){
+  if(pendingRemoval===null) return;
+  if(state.removeWinner){
+    const idx=state.items.findIndex(it=>it.name===pendingRemoval);
+    if(idx>-1) state.items.splice(idx,1);
+  }
+  pendingRemoval=null;
+}
+
+// Number from chat ("5", "#5") to an item index, or -1.
+function itemIndex(arg){
+  const n = parseInt(String(arg||'').replace(/^#/,''),10);
+  return (n>=1 && n<=state.items.length) ? n-1 : -1;
+}
+
+// The reply for a number that is not on the wheel, naming the range left.
+function rangeReply(who, doing){
+  const n = state.items.length;
+  if(!n) return `@${who} the wheel is empty.`;
+  const list = chatCmds.list.enabled ? `, or use !${chatCmds.list.word} to see all options remaining` : '';
+  if(n === 1) return `@${who} only 1 option remains. Use 1 ${doing}${list}.`;
+  return `@${who} only ${n} options remain. Try picking between 1 and ${n} ${doing}${list}.`;
+}
+
+// Sets one item's chance and leaves the rest in proportion to each other.
+function setChance(i, pct){
+  const others = state.items.reduce((s,it,j)=>j===i?s:s+(it.weight||1),0);
+  const w = pct/(100-pct)*others;
+  state.items[i].weight = Math.max(MIN_WEIGHT, Math.min(MAX_WEIGHT, w));
+}
+
+async function onWheelChat(d){
+  const raw = String(d.message||'').trim();
+  if(!raw.startsWith('!')) return;
+  const parts = raw.split(/\s+/);
+  const word = parts[0].slice(1).toLowerCase();
+  const key = CMD_KEYS.find(k=>chatCmds[k].enabled && chatCmds[k].word===word);
+  if(!key) return;
+  const who = d.display || d.username || '';
+  if(isIgnored(d.username)) return;
+  if(toolBlocked('wheel', who)) return;
+  if(!(await allowed(chatCmds[key].roles, d))) return;
+  const isMod = !!(d.is_mod || d.is_broadcaster);
+  const now = Date.now();
+  const cd = Math.max(0, Number(chatCmds.cooldown)||0)*1000;
+  if(!isMod && now-(cmdLastUsed[key]||0) < cd) return;
+  cmdLastUsed[key] = now;
+
+  if(key==='list'){
+    settlePending(); render();
+    if(!state.items.length){ say('The wheel is empty.'); return; }
+    const pcts = chances();
+    sendList('Wheel: ', state.items.map((it,i)=>`${i+1}. ${it.name} ${pctText(pcts[i])}%`));
+    return;
+  }
+  if(key==='chance'){
+    settlePending(); render();
+    const i = itemIndex(parts[1]);
+    if(i<0){ say(parts[1] ? rangeReply(who, 'to see the chance') : `@${who} usage: !${word} <number>, like !${word} 1`); return; }
+    say(`@${who} ${i+1}. ${state.items[i].name} has a ${pctText(chances()[i])}% chance.`);
+    return;
+  }
+  if(key==='set'){
+    if(state.spinning){ say(`@${who} wait for the spin to finish.`); return; }
+    settlePending();
+    const i = itemIndex(parts[1]);
+    const p = parseFloat(String(parts[2]||'').replace('%',''));
+    if(parts[1] && /^#?\d+$/.test(parts[1]) && i<0){ render(); say(rangeReply(who, 'to set a chance')); return; }
+    if(i<0 || !Number.isFinite(p)){ render(); say(`@${who} usage: !${word} <number> <percent>, like !${word} 5 2%`); return; }
+    if(state.items.length<2){ render(); say(`@${who} there is only one entry, so it is always 100%.`); return; }
+    if(p<=0 || p>=100){ render(); say(`@${who} pick a percent between 0 and 100, like 2% or 50%.`); return; }
+    setChance(i, Math.max(0.01, Math.min(99.99, p)));
+    syncFull(); render();
+    say(`@${who} ${i+1}. ${state.items[i].name} is now ${pctText(chances()[i])}%.`);
+    return;
+  }
+  if(key==='add'){
+    if(state.spinning){ say(`@${who} wait for the spin to finish.`); return; }
+    const text = raw.slice(parts[0].length).trim().slice(0,120);
+    if(!text){ say(`@${who} usage: !${word} <entry>`); return; }
+    if(maskBlocked(text).hit){ say(`@${who} that can't go on the wheel.`); return; }
+    settlePending();
+    if(state.items.some(it=>it.name.toLowerCase()===text.toLowerCase())){ render(); say(`@${who} ${text} is already on the wheel.`); return; }
+    state.items.push({ name:text, weight:1 });
+    syncFull(); render();
+    say(`@${who} added ${text} to the wheel as number ${state.items.length}.`);
+    return;
+  }
+  if(key==='remove'){
+    if(state.spinning){ say(`@${who} wait for the spin to finish.`); return; }
+    settlePending();
+    const i = itemIndex(parts[1]);
+    if(i<0){ render(); say(parts[1] ? rangeReply(who, 'to remove one') : `@${who} usage: !${word} <number>, like !${word} 1`); return; }
+    // Taken off on purpose, so it leaves the full list too, the same as ✕ in SPARK.
+    const gone = state.items[i].name;
+    state.items.splice(i,1);
+    state.fullItems = state.fullItems.filter(x=>x.name!==gone);
+    syncFull(); render();
+    const left = state.items.length;
+    say(`@${who} removed ${i+1}. ${gone} from the wheel. ${left} option${left===1?'':'s'} remain${left===1?'s':''}.`);
+  }
+}
+
+// '' when the name is fine, otherwise the reason it is not.
+function cmdWordProblem(raw, selfKey){
+  const w = String(raw||'').trim().replace(/^!+/,'').toLowerCase();
+  if(!w) return 'Give the command a name.';
+  if(!/^[a-z0-9]+$/.test(w)) return 'Use one word with letters and numbers only. No spaces or symbols.';
+  const clash = CMD_KEYS.find(k=>k!==selfKey && chatCmds[k].word===w);
+  if(clash) return `!${w} is already the "${CMD_INFO[clash].label}" command.`;
+  let owner='';
+  try{ owner = commandOwnerOutside('!'+w, 'wheel'); }catch(e){ owner=''; }
+  if(owner) return `!${w} is already used by ${owner}. Pick a different name.`;
+  return '';
+}
+
+function chatCmdsHtml(){
+  const c = chatCmds;
+  const block = k => {
+    const x = c[k], info = CMD_INFO[k];
+    return `<div class="wc-block" style="padding:8px 0;border-top:1px solid var(--row-line)">
+      <label class="checkrow" style="margin:0"><input type="checkbox" data-wc="${k}" data-wf="enabled"${x.enabled?' checked':''}> <strong>${info.label}</strong></label>
+      <div class="hint" style="margin:2px 0 0">${info.what} Example: <code>!${esc(x.word)}${esc(info.example)}</code></div>
+      <div class="row mt"><label style="flex:1" for="wc_${k}_word">Command</label><span style="color:var(--muted)">!</span><input type="text" id="wc_${k}_word" data-wc="${k}" data-wf="word" value="${esc(x.word)}" maxlength="25" style="width:130px"></div>
+      <div class="warn" id="wc_${k}_warn" style="display:none"></div>
+      <div class="row mt" style="flex-wrap:wrap;gap:2px 12px">${ROLES.map(r=>`<label class="checkrow" style="margin:0"><input type="checkbox" data-wc="${k}" data-wrole="${r.v}"${x.roles[r.v]?' checked':''}${r.v==='broadcaster'?' disabled':''}> ${r.l}</label>`).join('')}</div>
+      ${k==='list' ? `<label class="checkrow mt"><input type="checkbox" data-wc="list" data-wf="announce"${x.announce?' checked':''}> Post it as an announcement</label>
+      <div class="row mt"${x.announce?'':' hidden'} id="wc_list_colorrow"><label style="flex:1" for="wc_list_color">Announcement colour</label>
+        <select id="wc_list_color" data-wc="list" data-wf="color">${[['primary','Your channel colour'],['blue','Blue'],['green','Green'],['orange','Orange'],['purple','Purple']].map(([v,l])=>`<option value="${v}"${x.color===v?' selected':''}>${l}</option>`).join('')}</select></div>` : ''}
+    </div>`;
+  };
+  return `<div class="hint" style="margin:0 0 6px">Numbers match the list on the left. A long list is split over several messages.</div>
+    ${CMD_KEYS.map(block).join('')}
+    <div class="row mt" style="border-top:1px solid var(--row-line);padding-top:8px"><label style="flex:1" for="wcCooldown">Wait between uses (seconds)</label><input type="number" id="wcCooldown" value="${esc(String(c.cooldown))}" min="0" max="600" style="width:70px"></div>
+    <div class="hint">Mods and you skip the wait.</div>`;
+}
+
+function buildChatCmds(){
+  const el=$('wChatCmds'); if(!el) return;
+  el.innerHTML=chatCmdsHtml();
+}
+
+function wireChatCmds(){
+  const el=$('wChatCmds'); if(!el) return;
+  el.addEventListener('change',e=>{
+    const t=e.target;
+    if(t.id==='wcCooldown'){
+      let v=parseInt(t.value,10); if(!Number.isFinite(v)||v<0) v=0; if(v>600) v=600;
+      t.value=v; chatCmds.cooldown=v; persist(); return;
+    }
+    const k=t.dataset.wc; if(!k||!chatCmds[k]) return;
+    const x=chatCmds[k];
+    if(t.dataset.wrole){ x.roles[t.dataset.wrole]=t.checked; persist(); return; }
+    const f=t.dataset.wf;
+    if(f==='enabled'){
+      if(t.checked){
+        const why=cmdWordProblem(x.word,k);
+        if(why){ t.checked=false; uiAlert(why); return; }
+      }
+      x.enabled=t.checked;
+    } else if(f==='word'){
+      const warn=$('wc_'+k+'_warn');
+      const why=cmdWordProblem(t.value,k);
+      if(why){ warn.textContent='⚠ '+why; warn.style.display='block'; t.value=x.word; return; }
+      warn.style.display='none';
+      x.word=t.value.trim().replace(/^!+/,'').toLowerCase();
+      persist(); buildChatCmds(); return;
+    } else if(f==='announce'){
+      x.announce=t.checked;
+      const row=$('wc_list_colorrow'); if(row) row.hidden=!t.checked;
+    } else if(f==='color'){
+      x.color=t.value;
+    }
+    persist();
+  });
+}
+
 // ── Saved lists ────────────────────────────────────────────────────────────────
 function refreshListSelect(){
   const sel=$('wListSelect'); if(!sel) return;
@@ -335,7 +620,6 @@ function loadList(name){
   state.themeName=L.themeName||'Neon';
   state.customColors=L.customColors||null;
   pendingRemoval=null; $('wheelWinner').innerHTML='';
-  const sel=$('wThemeSelect'); if(sel) sel.value=state.themeName;
   const bi=$('wBulkInput'); if(bi) bi.value='';
   refreshListSelect(); render();
 }
@@ -362,10 +646,18 @@ function buildLeftColumn(){
     <div class="hint" id="wFullListNote"></div>
   </div>
   <div class="card">
-    <h2>Colour Theme</h2>
-    <div class="row"><select id="wThemeSelect" style="flex:1"></select><button class="btn-sm" id="wApplyTheme">Apply</button></div>
-    <div id="wThemePreview" style="display:flex;gap:3px;margin-top:8px;height:16px;border-radius:4px;overflow:hidden"></div>
-    <div class="row mt"><input type="text" id="wCustomColors" placeholder="#ff5d73,#ffc83d,…" style="flex:1"><button class="btn-sm" id="wCustomBtn">Use</button></div>
+    <h2>Style</h2>
+    <div class="hint" style="margin:0 0 10px">Pick the wheel's colours. The preview on the right changes with it.</div>
+    <div id="wThemeTiles"></div>
+    <button type="button" class="btn-sm mt" id="wCustomise" aria-expanded="false">Customise every setting</button>
+    <div id="wCustomBox" hidden>
+      <label class="mt" for="wCustomColors">Your own colours, separated by commas (at least 2)</label>
+      <div class="row"><input type="text" id="wCustomColors" placeholder="#ff5d73,#ffc83d,…" style="flex:1"><button class="btn-sm" id="wCustomBtn">Use</button></div>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Chat commands</h2>
+    <div id="wChatCmds"></div>
   </div>
   <div class="card">
     <h2>Winner Sound</h2>
@@ -405,6 +697,7 @@ function buildLeftColumn(){
     <div class="warn" id="wTwWarn" style="display:none"></div>
   </div>`;
   wireWheelEvents();
+  wireChatCmds();
 }
 
 function wireWheelEvents(){
@@ -456,15 +749,16 @@ function wireWheelEvents(){
     const b=e.target.closest('button');if(!b||state.spinning)return;
     const i=+b.dataset.i,act=b.dataset.act;
     // Snap to exactly 1 when doubling/halving crosses it, so an item can
-    // always get back to equal odds (0.0001 doublings never land on 1 otherwise).
+    // always get back to equal odds (a chance set from chat rarely lands on a
+    // power of two).
     if(act==='inc'){
       const old=state.items[i].weight||1;
-      let w=Math.min(16,old*2);
+      let w=Math.min(MAX_WEIGHT,old*2);
       if(old<1&&w>1) w=1;
       state.items[i].weight=w;
     } else if(act==='dec'){
       const old=state.items[i].weight||1;
-      let w=Math.max(0.0001,old/2);
+      let w=Math.max(MIN_WEIGHT,old/2);
       if(old>1&&w<1) w=1;
       state.items[i].weight=w;
     }
@@ -478,12 +772,19 @@ function wireWheelEvents(){
     syncFull();
     render();
   });
-  // theme
-  const ts=$('wThemeSelect');
-  defaultThemeNames().forEach(n=>{ const o=document.createElement('option');o.textContent=n;ts.appendChild(o); });
-  ts.value=state.themeName;
-  $('wApplyTheme').addEventListener('click',()=>{ state.themeName=ts.value;state.customColors=null;render(); });
-  ts.addEventListener('change',()=>{ state.themeName=ts.value;state.customColors=null;render(); });
+  // style
+  $('wThemeTiles').addEventListener('click',e=>{
+    const b=e.target.closest?e.target.closest('[data-pick]'):null;
+    if(!b||b.dataset.pick==='__custom'||!THEMES[b.dataset.pick]) return;
+    state.themeName=b.dataset.pick; state.customColors=null; render();
+  });
+  $('wCustomise').addEventListener('click',()=>{
+    const box=$('wCustomBox'), open=box.hidden;
+    box.hidden=!open;
+    $('wCustomise').setAttribute('aria-expanded',String(open));
+    $('wCustomise').textContent=open?'Hide the detailed settings':'Customise every setting';
+    if(open && !$('wCustomColors').value) $('wCustomColors').value=colors().join(',');
+  });
   $('wCustomBtn').addEventListener('click',()=>{
     const raw=$('wCustomColors').value.split(',').map(s=>s.trim()).filter(s=>/^#?[0-9a-fA-F]{6}$/.test(s)).map(s=>s.startsWith('#')?s:'#'+s);
     if(raw.length<2){uiAlert('Enter at least 2 hex colours.');return;}
@@ -585,6 +886,15 @@ export async function initWheel(){
   announceSettings=Object.assign({enabled:false,message:'🎉 The wheel landed on {winner}!'},d.announce||{});
   overlaySettings=Object.assign({winnerSeconds:5},d.overlaySettings||{});
   redeemSettings=Object.assign({usePoints:true,anyReward:false,rewardId:''},d.redeem||{});
+  const dc=defaultChatCmds(), sc=d.chatCmds||{};
+  chatCmds={ cooldown: Number.isFinite(Number(sc.cooldown)) ? Number(sc.cooldown) : dc.cooldown };
+  CMD_KEYS.forEach(k=>{
+    chatCmds[k]=Object.assign({}, dc[k], sc[k]||{});
+    chatCmds[k].roles=Object.assign({}, dc[k].roles, (sc[k]&&sc[k].roles)||{}, { broadcaster:true });
+  });
+  store.wheel=Object.assign(store.wheel||{}, { chatCmds });
+  buildChatCmds();
+  window.addEventListener('spark-chat', e=>{ onWheelChat(e.detail||{}); });
   $('wUsePoints').checked=redeemSettings.usePoints;
   $('wAnyReward').checked=redeemSettings.anyReward;
   $('wRewardSelect').disabled=redeemSettings.anyReward;
@@ -602,7 +912,6 @@ export async function initWheel(){
   $('wAnnounceEnabled').checked=announceSettings.enabled;
   $('wAnnounceMsg').value=announceSettings.message||'';
   $('wWinnerSecs').value=overlaySettings.winnerSeconds;
-  const ts=$('wThemeSelect'); if(ts) ts.value=state.themeName;
   refreshListSelect();
   sizeCanvas();
   const col=canvas() && canvas().closest('.right-col');

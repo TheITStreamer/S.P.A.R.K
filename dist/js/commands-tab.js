@@ -571,12 +571,61 @@ function reservedOwners(opts = {}){
     }
   });
 
-  // Giveaway listens for !<entryWord> (plus " open"/" close") and !draw.
-  const ga = store.giveaway || {};
-  claim(ga.entryWord || 'giveaway', 'the Giveaway entry word');
-  claim('!draw', 'the Giveaway draw command');
+  // Giveaway: each giveaway's name is its entry command, plus !draw.
+  if(!opts.skipGiveaway){
+    giveawayCommandNames().forEach(([n, who]) => claim(n, who));
+  }
+
+  // Wheel chat commands.
+  if(!opts.skipWheel){
+    wheelCommandNames().forEach(([n, who]) => claim(n, who));
+  }
 
   return owners;
+}
+
+// Every chat command the Giveaway tab answers to, read from its saved setup.
+// Older saves kept one giveaway under cfg.entryWord.
+function giveawayCommandNames(){
+  const ga = store.giveaway || {};
+  const out = [];
+  if(Array.isArray(ga.giveaways)){
+    ga.giveaways.forEach(g => {
+      const n = String(g && g.name || '').toLowerCase();
+      if(n) out.push(['!' + n, `the giveaway “${n}”`]);
+    });
+  } else {
+    const w = String((ga.cfg && ga.cfg.entryWord) || 'giveaway').toLowerCase();
+    out.push(['!' + w, 'the Giveaway entry word']);
+  }
+  out.push(['!draw', 'the Giveaway draw command']);
+  return out;
+}
+
+// Every chat command the Wheel tab answers to that is switched on.
+function wheelCommandNames(){
+  const cc = (store.wheel && store.wheel.chatCmds) || {};
+  const out = [];
+  Object.keys(cc).forEach(k => {
+    const c = cc[k];
+    if(c && c.enabled && c.word) out.push(['!' + String(c.word).toLowerCase(), 'the Wheel tab']);
+  });
+  return out;
+}
+
+// For the Giveaway and Wheel tabs checking their own names: who else already
+// answers to this name, or '' if nobody does. skip is 'giveaway' or 'wheel',
+// so a tab's own commands are left out of the check.
+export function commandOwnerOutside(nameRaw, skip){
+  const n = normCmd(nameRaw);
+  if(!n) return '';
+  const reserved = reservedOwners({ skipGiveaway: skip === 'giveaway', skipWheel: skip === 'wheel' });
+  if(reserved[n]) return reserved[n];
+  for(const c of commands){
+    if(normCmd(c.name) === n) return `your command “${c.name}”`;
+    if((c.aliases||[]).some(a => normCmd(a) === n)) return `an alias of your command “${c.name}”`;
+  }
+  return '';
 }
 
 // Every chat command the Dates tab answers to, read from its saved setup.

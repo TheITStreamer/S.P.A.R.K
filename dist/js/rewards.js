@@ -1,15 +1,19 @@
 // ── Channel point rewards made by SPARK ──────────────────────────────────────
-// Creates a channel point reward from inside SPARK. Every redeem counts as done
-// the moment it happens, so nothing waits in Twitch's request queue.
+// Creates a channel point reward from inside SPARK. By default every redeem
+// counts as done the moment it happens, so nothing waits in Twitch's request
+// queue. With { skipQueue:false } each redeem waits until SPARK marks it done
+// or gives the points back, which is what lets a tab refund a redeem it could
+// not use.
 //
-// openCreateReward() resolves the new reward ({ id, title, cost }) or null if
-// the popup was closed without creating one.
+// openCreateReward(opts) resolves the new reward ({ id, title, cost }) or null
+// if the popup was closed without creating one.
 
 const { invoke } = window.__TAURI__.core;
 
 function errText(e){ return String(e && e.message ? e.message : e); }
 
-export function openCreateReward(){
+export function openCreateReward(opts = {}){
+  const skipQueue = opts.skipQueue !== false;
   return new Promise(resolve => {
     const wrap = document.createElement('div');
     wrap.className = 'spk-dlg-scrim';
@@ -54,7 +58,7 @@ export function openCreateReward(){
           title, cost,
           prompt: q('#rwPrompt').value.trim(),
           inputRequired: q('#rwInput').checked,
-          skipQueue: true,
+          skipQueue,
         });
         done(r && r.id ? r : null);
       }catch(e){

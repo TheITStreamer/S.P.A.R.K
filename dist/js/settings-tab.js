@@ -68,9 +68,8 @@ export async function initSettings(){
     <h2>About</h2>
     <div style="display:flex;align-items:center;gap:10px">
       <span style="font-weight:700" id="settVersion">SPARK v…</span>
-      <span class="tag" style="background:var(--warn-bg);color:var(--warn-ink);border-color:var(--warn-bg)">BETA</span>
     </div>
-    <div class="hint mt">This build is still in active development, not a 1.0 release. Expect rough edges, and please report anything odd.</div>
+    <div class="hint mt">SPARK is still in active development, so expect rough edges, and please report anything odd.</div>
     <div class="row mt" style="gap:8px;flex-wrap:wrap">
       <button class="btn-sm" id="settGuide">Open the SPARK guide</button>
       <button class="btn-sm btn-ghost" id="settCheckUpd">Check for updates</button>

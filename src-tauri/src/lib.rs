@@ -723,6 +723,18 @@ fn giveaway_overlay_draw(shared: State<Shared>, winner: String, entries: Vec<Str
     }));
 }
 
+// One viewer's entry going in, for the overlay's optional entry notice.
+// Ephemeral, like the draw: it is not kept for a page that loads later.
+#[tauri::command]
+fn giveaway_overlay_entry(shared: State<Shared>, name: String, entries: f64, giveaway: String) {
+    shared.push_overlay_event("giveaway", json!({
+        "type": "giveaway_entry",
+        "name": name,
+        "entries": entries,
+        "giveaway": giveaway,
+    }));
+}
+
 // ── Timer commands ────────────────────────────────────────────────────────────
 
 #[tauri::command]
@@ -1183,7 +1195,7 @@ pub fn run() {
             set_master_sets,
             set_overlay_hidden,
             save_wheel, wheel_overlay_update, wheel_overlay_spin,
-            save_giveaway, giveaway_overlay_update, giveaway_overlay_draw,
+            save_giveaway, giveaway_overlay_update, giveaway_overlay_draw, giveaway_overlay_entry,
             save_timers, timers_overlay_update,
             save_tasks, tasks_overlay_update, pomodoro_overlay_update,
             save_goals, goals_overlay_update,

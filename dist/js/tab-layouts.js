@@ -3,8 +3,8 @@
 // rest of its settings fold away under their titles. Tabs with an overlay show
 // it on the live preview stage, a 1920 × 1080 picture of the stream.
 //
-// Tasks, Chat, Credits and D.I.Y set up their own stage because their preview
-// needs tab state; the rest are listed here.
+// Tasks, Chat, Credits, D.I.Y and Giveaway set up their own stage because
+// their preview needs tab state; the rest are listed here.
 
 import { store } from './store.js';
 import { $ } from './utils.js';
@@ -13,8 +13,8 @@ import { createStage } from './stage.js';
 
 // Left column id → which cards stay open, and which of those go first.
 const FOLDS = {
-  wheelLeft:       { id:'wheel',       keep:['Subjects', 'Colour Theme'],            first:['Subjects'] },
-  giveawayLeft:    { id:'giveaway',    keep:['Status', 'Entrants'],                  first:['Status', 'Entrants'] },
+  wheelLeft:       { id:'wheel',       keep:['Subjects', 'Style'],                   first:['Subjects', 'Style'] },
+  giveawayLeft:    { id:'giveaway',    keep:['Giveaways', 'Entrants', 'Style'],      first:['Giveaways', 'Entrants', 'Style'] },
   timersLeft:      { id:'timers',      keep:['Active Timers', 'New Timer'],          first:['Active Timers'] },
   goalsLeft:       { id:'goals',       keep:['Goal Bars'],                           first:['Goal Bars'] },
   checkinsLeft:    { id:'checkins',    keep:['Check-in Configs'],                    first:['Check-in Configs'] },
@@ -27,7 +27,6 @@ const FOLDS = {
 // Stage host id → the overlay it shows and its usual browser source size and corner.
 // The size can be changed in the stage's bar to match the real source.
 const STAGES = {
-  gaStage:  { tool:'giveaway', w:600, h:600, anchor:'c' },
   tmStage:  { tool:'timers',   w:320, h:300, anchor:'tr' },
   goStage:  { tool:'goals',    w:480, h:160, anchor:'bl' },
   ciStage:  { tool:'checkins', w:400, h:200, anchor:'br',

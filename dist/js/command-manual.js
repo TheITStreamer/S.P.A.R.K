@@ -117,19 +117,43 @@ function builtIns(data, enabledOnly){
     });
   }
 
-  // Giveaway
+  // Giveaway. Older saves held one giveaway under cfg.
   if(use('giveaway')){
-    const g = (data.giveaway || {}).cfg || {};
-    const word = bang(g.entryWord || 'giveaway');
-    let perm = 'mod';
-    if(g.allowViewer !== false) perm = 'viewer';
-    else if(g.allowFollower !== false) perm = 'follower';
-    else if(g.allowSubscriber !== false) perm = 'sub';
-    else if(g.allowVip !== false) perm = 'vip';
-    add(word, 'Enter the giveaway while it is open.', perm);
-    add(word + ' open', 'Open the giveaway.', 'mod');
-    add(word + ' close', 'Close the giveaway.', 'mod');
-    add('!draw', 'Draw a giveaway winner.', 'mod');
+    const ga = data.giveaway || {};
+    const list = Array.isArray(ga.giveaways) ? ga.giveaways
+      : [Object.assign({ name: String((ga.cfg || {}).entryWord || 'giveaway').replace(/^!+/, '') }, ga.cfg || {})];
+    list.forEach(g => {
+      const word = bang(g.name || 'giveaway');
+      let perm = 'mod';
+      if(g.allowViewer !== false) perm = 'viewer';
+      else if(g.allowFollower !== false) perm = 'follower';
+      else if(g.allowSubscriber !== false) perm = 'sub';
+      else if(g.allowVip !== false) perm = 'vip';
+      add(word, `Enter the ${g.name || 'giveaway'} giveaway while it is open.`, perm);
+      add(word + ' open', `Open the ${g.name || 'giveaway'} giveaway.`, 'mod');
+      add(word + ' close', `Close the ${g.name || 'giveaway'} giveaway.`, 'mod');
+      add(word + ' add name 3', 'Add entries for someone by hand. The number is optional.', 'mod');
+      add(word + ' entries', 'See how many entries you have.', 'viewer');
+    });
+    add(list.length > 1 ? '!draw name' : '!draw', list.length > 1 ? 'Draw a winner from the giveaway with that name.' : 'Draw a giveaway winner.', 'mod');
+  }
+
+  // Wheel chat commands that are switched on. Each is listed under the
+  // lowest role allowed to use it.
+  if(use('wheel')){
+    const cc = (data.wheel || {}).chatCmds || {};
+    const about = {
+      list:   ['', 'List what is on the wheel, numbered, with each chance.'],
+      chance: [' 5', 'See the chance of the entry with that number.'],
+      set:    [' 5 2%', 'Set the chance of the entry with that number. The others share what is left.'],
+      add:    [' Pizza', 'Add an entry to the wheel.'],
+      remove: [' 5', 'Take the entry with that number off the wheel.'],
+    };
+    Object.keys(about).forEach(k => {
+      const c = cc[k];
+      if(!c || !c.enabled || !c.word) return;
+      add(bang(c.word) + about[k][0], about[k][1], lowestRole(c.roles || { mod:true }));
+    });
   }
 
   // Dates
