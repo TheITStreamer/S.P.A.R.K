@@ -144,27 +144,29 @@ async function tryConnect() {
     return true;
   } catch (e) {
     slog('pear', 'connect failed: ' + (e && e.message));
-    // Was previously only set from the manual "Connect" button's own catch —
-    // the automatic attempt at tab init failed the exact same way but left
-    // the status dot on its generic default, so a streamer who opened this
-    // tab with Pear not running just saw requests silently never resolve.
+    // Set for the automatic attempt at start as well as the Connect button,
+    // so Pear not running always shows in the status dot.
     setPearStatus('err', 'Cannot reach Pear Desktop. Is it running with API Server enabled (auth: None)?');
     return false;
   }
 }
 
 // ── WebSocket ─────────────────────────────────────────────────────────────────
+let srOnScreen = true;   // false while another tab is open
 function startTimers() {
   if (pollInterval)     clearInterval(pollInterval);
   if (interpInterval)   clearInterval(interpInterval);
   if (watchdogInterval) clearInterval(watchdogInterval);
   pollInterval     = setInterval(healthCheck, 10000);
   watchdogInterval = setInterval(queueWatchdog, 60000);
+  // Moves the progress bar between Pear's updates, four times a second, and
+  // only while the Song Request tab is on screen.
   interpInterval = setInterval(() => {
+    if (!srOnScreen || document.hidden) return;
     if (!localIsPlaying || localDuration <= 0) return;
     const elapsed = (Date.now() - lastPollTime) / 1000;
     updateProgressBar(Math.min(localPosition + elapsed, localDuration), localDuration);
-  }, 100);
+  }, 250);
 }
 
 function connectPearWs() {
@@ -1326,6 +1328,15 @@ export async function quickAddSong(text) {
   return queue.length > before;
 }
 
+// The header's Pear pill: reconnects, and rebuilds the live connection too.
+export async function reconnectPear() {
+  setPearStatus('wait', 'Reconnecting to Pear Desktop…');
+  const wasStarted = wsStarted;
+  const ok = await tryConnect();
+  if (ok && wasStarted) connectPearWs();
+  return ok;
+}
+
 export function initSongRequest() {
   // Load saved data BEFORE buildLeft so the form renders with correct values
   const d = store.songrequest || {};
@@ -1344,4 +1355,8 @@ export function initSongRequest() {
   if (store.twitch.connected) loadRewards();
   window.addEventListener('spark-twitch-status', e => { if (e.detail?.connected) loadRewards(); });
   tryConnect().catch(() => {});
+  try {
+    const pane = document.getElementById('pane-songrequest');
+    if (pane) new IntersectionObserver(en => { srOnScreen = en.some(x => x.isIntersecting); }).observe(pane);
+  } catch (e) { srOnScreen = true; }
 }

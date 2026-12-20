@@ -78,6 +78,8 @@ pub struct Shared {
     // Overlay connections currently waiting on /events. Each open overlay
     // keeps one long-poll in flight, so this is the number of live overlays.
     pub overlay_clients: AtomicU64,
+    // Overlay requests turned away because too many were already open.
+    pub overlay_refused: AtomicU64,
     // Set by every save_* command. A background thread writes the file at
     // most twice a second, so a save never does disk work on the window's
     // thread (Tauri runs non-async commands on the main thread).
@@ -96,10 +98,8 @@ pub struct Shared {
     // notify_all() to land in while nobody is listening yet.
     pub overlay_wake: Condvar,
     // Follower-status cache shared by every tool: user_id -> (is_follower, checked_at_secs)
-    // Persisted to its own file (see follower_cache_path). It used to live in
-    // settings, which meant every new chatter rewrote the ENTIRE data file,
-    // profile snapshots and all, a few seconds later. Its own file makes that
-    // write small and keeps it off the busy path.
+    // Persisted to its own file (see follower_cache_path), so a new chatter
+    // means a small write instead of rewriting the whole data file.
     pub follower_cache: Mutex<std::collections::HashMap<String, (bool, u64)>>,
     // Set when the cache changes; a background thread flushes on a timer rather
     // than writing once per chatter.
@@ -212,15 +212,33 @@ pub fn load_from_disk(path: &std::path::Path) -> AppData {
 // never held while acquiring anything else), so it cannot deadlock.
 static SAVE_LOCK: Mutex<()> = Mutex::new(());
 
+// Writes to "<name>.json.tmp", then renames it over the real file. Antivirus
+// and backup tools can hold a file open for a moment, which makes the rename
+// fail, so it is tried a few times with a short wait before giving up.
+pub fn write_file_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(p) = path.parent() { let _ = std::fs::create_dir_all(p); }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, bytes)?;
+    let mut last = None;
+    for attempt in 1..=5u64 {
+        match std::fs::rename(&tmp, path) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                last = Some(e);
+                std::thread::sleep(std::time::Duration::from_millis(100 * attempt));
+            }
+        }
+    }
+    Err(last.unwrap_or_else(|| std::io::Error::new(std::io::ErrorKind::Other, "rename failed")))
+}
+
 pub fn save_to_disk(path: &std::path::Path, data: &AppData) {
     let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(p) = path.parent() { let _ = std::fs::create_dir_all(p); }
     // Compact (not pretty) serialization: this file is rewritten constantly
     // (every counter tick, follower-cache save, etc.) and carries every profile
     // snapshot — pretty formatting roughly doubles the size of every write.
     if let Ok(b) = serde_json::to_vec(data) {
-        let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, &b).is_ok() { let _ = std::fs::rename(&tmp, path); }
+        let _ = write_file_atomic(path, &b);
     }
 }
 
@@ -240,10 +258,8 @@ pub fn rotate_backups(path: &std::path::Path) {
 
 // ── Profile snapshots ─────────────────────────────────────────────────────────
 // A profile is a full copy of wheel lists, timers, goals, chat styling and the
-// rest. Those copies used to sit inside settings, which meant every settings
-// save — and there are a lot of them — re-serialised every profile the user
-// owns, active or not. Each one now gets its own file and settings keeps only
-// the name and id.
+// rest. Each one gets its own file and settings keeps only the name and id,
+// so a settings save does not rewrite every profile.
 
 pub fn profiles_dir(shared: &Shared) -> std::path::PathBuf {
     let p = shared.data_path.lock().unwrap().clone();
@@ -313,10 +329,8 @@ pub fn all_profile_data(shared: &Shared) -> Value {
 }
 
 // ── Follower cache ────────────────────────────────────────────────────────────
-// One cache, owned by Rust, used by every tool. There used to be two: this one
-// (10 minutes, memory only) and a second in the frontend (3 days, saved inside
-// settings). They disagreed with each other, and the frontend one was the main
-// reason spark-data.json was being rewritten during busy chat.
+// One cache, owned by Rust, used by every tool, kept in its own file so busy
+// chat never rewrites spark-data.json.
 //
 // The TTL is deliberately long. Twitch does not report unfollows at all, so no
 // TTL makes those correct; what it CAN get right is new follows, and those
@@ -353,14 +367,15 @@ pub fn load_follower_cache(path: &std::path::Path) -> std::collections::HashMap<
     out
 }
 
-pub fn save_follower_cache(path: &std::path::Path, map: &std::collections::HashMap<String, (bool, u64)>) {
+// Returns false when the file could not be written.
+pub fn save_follower_cache(path: &std::path::Path, map: &std::collections::HashMap<String, (bool, u64)>) -> bool {
     let mut obj = serde_json::Map::new();
     for (k, (is_f, at)) in map {
         obj.insert(k.clone(), json!([is_f, at]));
     }
-    if let Ok(b) = serde_json::to_vec(&Value::Object(obj)) {
-        let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, &b).is_ok() { let _ = std::fs::rename(&tmp, path); }
+    match serde_json::to_vec(&Value::Object(obj)) {
+        Ok(b) => write_file_atomic(path, &b).is_ok(),
+        Err(_) => false,
     }
 }
 
@@ -375,7 +390,8 @@ pub fn start_follower_flusher(app: tauri::AppHandle) {
             if !shared.follower_dirty.swap(false, Ordering::SeqCst) { continue; }
             let path = follower_cache_path(&shared);
             let map = shared.follower_cache.lock().unwrap().clone();
-            save_follower_cache(&path, &map);
+            // Not written: try again on the next round.
+            if !save_follower_cache(&path, &map) { shared.follower_dirty.store(true, Ordering::SeqCst); }
         }
     });
 }
@@ -537,23 +553,51 @@ fn do_save(shared: &Shared) {
 // writes while holding the data lock, so whichever took the data lock last is
 // always the one whose bytes land last: an older copy can never overwrite a
 // newer one.
-pub fn flush_data(shared: &Shared) {
-    if !shared.data_dirty.swap(false, Ordering::SeqCst) { return; }
+//
+// A write that fails marks the data as unsaved again, so the next round tries
+// again with the newest data.
+pub fn flush_data(shared: &Shared) -> Result<(), String> {
+    if !shared.data_dirty.swap(false, Ordering::SeqCst) { return Ok(()); }
     let path = shared.data_path.lock().unwrap().clone();
     let d = shared.data.lock().unwrap();
-    let bytes = match serde_json::to_vec(&*d) { Ok(b) => b, Err(_) => return };
+    let bytes = match serde_json::to_vec(&*d) { Ok(b) => b, Err(e) => return Err(e.to_string()) };
     let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     drop(d);
-    if let Some(p) = path.parent() { let _ = std::fs::create_dir_all(p); }
-    let tmp = path.with_extension("json.tmp");
-    if std::fs::write(&tmp, &bytes).is_ok() { let _ = std::fs::rename(&tmp, &path); }
+    match write_file_atomic(&path, &bytes) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            shared.data_dirty.store(true, Ordering::SeqCst);
+            Err(e.to_string())
+        }
+    }
 }
 
+// Saves twice a second when something changed. After three failed writes in a
+// row the app is told ("save-status" ok:false) so it can show a warning, and
+// told again (ok:true) once a write works.
 pub fn start_data_writer(app: tauri::AppHandle) {
+    use tauri::Emitter;
     std::thread::spawn(move || {
+        let mut fails = 0u32;
+        let mut warned = false;
         loop {
             std::thread::sleep(std::time::Duration::from_millis(500));
-            flush_data(&app.state::<Shared>());
+            match flush_data(&app.state::<Shared>()) {
+                Ok(()) => {
+                    fails = 0;
+                    if warned {
+                        warned = false;
+                        let _ = app.emit("save-status", json!({ "ok": true }));
+                    }
+                }
+                Err(e) => {
+                    fails += 1;
+                    if fails >= 3 && !warned {
+                        warned = true;
+                        let _ = app.emit("save-status", json!({ "ok": false, "error": e }));
+                    }
+                }
+            }
         }
     });
 }
@@ -569,6 +613,13 @@ fn take_startup_notice(shared: State<Shared>) -> Option<String> {
 #[tauri::command]
 fn overlay_client_count(shared: State<Shared>) -> u64 {
     shared.overlay_clients.load(Ordering::SeqCst)
+}
+
+// How many overlay requests have been turned away since SPARK opened because
+// too many were open at once. The status strip warns when this goes up.
+#[tauri::command]
+fn overlay_refused_count(shared: State<Shared>) -> u64 {
+    shared.overlay_refused.load(Ordering::SeqCst)
 }
 
 // ── Tauri commands ─────────────────────────────────────────────────────────────
@@ -1133,6 +1184,7 @@ pub fn run() {
                 boot_id: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_millis() as u64).unwrap_or(1),
                 overlay_clients: AtomicU64::new(0),
+                overlay_refused: AtomicU64::new(0),
                 data_dirty:      AtomicBool::new(false),
                 eventsub_warnings: Mutex::new(vec![]),
                 chat_status:     Mutex::new(json!({"connected": false, "error": ""})),
@@ -1215,7 +1267,7 @@ pub fn run() {
             save_profile_data, load_profile_data, delete_profile_data,
             import_font, list_fonts, delete_font,
             backup_data, restore_data,
-            take_startup_notice, overlay_client_count,
+            take_startup_notice, overlay_client_count, overlay_refused_count,
             overlay_url,
             twitch::twitch_start_device_auth,
             twitch::twitch_poll_device_auth,
@@ -1280,6 +1332,7 @@ pub fn run() {
             twitch::twitch_eventsub_warnings,
             twitch::twitch_chat_status,
             twitch::sr_search_fallback,
+            twitch::twitch_get_channel_card,
         ])
         .build(tauri::generate_context!())
         .expect("error running SPARK")
@@ -1287,7 +1340,7 @@ pub fn run() {
             // Last write on the way out, so a change made in the final half
             // second before closing is not lost.
             if let tauri::RunEvent::Exit = event {
-                flush_data(&app.state::<Shared>());
+                let _ = flush_data(&app.state::<Shared>());
             }
         });
 }
@@ -1378,7 +1431,7 @@ fn restore_data(shared: State<Shared>, data: Value) -> Result<(), String> {
     {
         // Bring the file up to date first, so the safety copy taken next is
         // the setup as it is right now, not as of the last background write.
-        flush_data(&shared);
+        let _ = flush_data(&shared);
         let p = shared.data_path.lock().unwrap().clone();
         rotate_backups(&p);
     }
@@ -1473,28 +1526,15 @@ fn strip_inline_profile_data(settings: &mut Value) -> bool {
 }
 
 // ── Update check ──────────────────────────────────────────────────────────────
-// This lives in Rust, not the frontend, and that is the whole point of it.
-//
-// It used to be a browser fetch() to api.github.com from inside the webview —
-// one of only two remote fetch() calls in the entire app, while the other fifty
-// went through reqwest. It never fired for anyone: 0.8.2 and 0.8.3 both shipped
-// with a correct URL and correct comparison logic, the API returned the right
-// answer in a browser on the same machine, and the banner still never appeared
-// on two different PCs. A webview fetch to a third-party origin has a pile of
-// ways to fail silently that a Rust HTTPS request simply does not have.
-//
-// The old version also swallowed EVERY failure — offline, rate-limited, 404,
-// blocked — and SPARK has no devtools in a release build, so there was no way
-// to tell "no update" from "never managed to ask".
-//
-// So: same request, made the way the rest of SPARK makes requests, returning a
-// result the UI can actually report.
+// Made in Rust like every other remote request: a webview fetch() to a
+// third-party site can fail without any error, and a release build has no
+// devtools to see why. Every outcome (up to date, a new version, or the real
+// error: offline, rate-limited, 404, blocked) comes back to the UI to report.
 
 const UPDATE_REPO: &str = "TheITStreamer/S.P.A.R.K";
 
 // Compares dotted versions numerically. "0.10.0" is NEWER than "0.9.0", which a
-// string comparison gets backwards — worth keeping in mind now that the minor
-// number is climbing.
+// string comparison gets backwards.
 fn newer_than(a: &str, b: &str) -> bool {
     let pa: Vec<u32> = a.split('.').map(|p| p.trim().parse().unwrap_or(0)).collect();
     let pb: Vec<u32> = b.split('.').map(|p| p.trim().parse().unwrap_or(0)).collect();

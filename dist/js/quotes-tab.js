@@ -458,3 +458,15 @@ export async function initQuotes(){
   render();
   window.addEventListener('spark-chat', e => { onChat(e).catch(() => {}); });
 }
+
+// ── Home widget ────────────────────────────────────────────────────────────────
+export function quotesHome(){
+  const q = list[list.length - 1];
+  return { count: list.length, latest: q ? formatQuote(q, '') : '' };
+}
+// Saved like !addquote from you: today's date and the category you are in.
+export async function quoteHomeAdd(text){
+  const v = String(text || '').trim(); if(!v) return null;
+  const game = await currentGame();
+  return addQuote(v, store.twitch.login || '', game);
+}

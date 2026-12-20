@@ -525,3 +525,12 @@ export async function initCheckins(){
     updateFirstPreview();
   });
 }
+
+// ── Home widget ────────────────────────────────────────────────────────────────
+export function checkinsHome(){
+  return {
+    firstOn: !!(firstClaim.rewardId || firstClaim.anyRedeem),
+    first: firstClaimedThisStream && firstClaim.winner ? firstClaim.winner.display : '',
+    lists: configs.map(c => ({ name: c.name || 'Check-in', count: checkedInThisStream[c.id] ? checkedInThisStream[c.id].size : 0 })),
+  };
+}

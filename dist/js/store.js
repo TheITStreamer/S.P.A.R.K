@@ -99,9 +99,8 @@ export function saveIgnoreList(){
 // copy of it, loaded once at boot, because chat has to decide a message's style
 // the instant it arrives and cannot wait on a round-trip per chatter.
 //
-// It used to be the other way round: the frontend owned a persistent cache
-// stored inside settings, which meant every new chatter rewrote the whole data
-// file — profile snapshots and all — a few seconds later.
+// Rust owns the stored copy, so a new chatter never causes the main data file
+// to be rewritten.
 //
 // No TTL here. Rust drops expired entries when it loads the file and when it
 // hands this over, so anything in the mirror is already fresh.

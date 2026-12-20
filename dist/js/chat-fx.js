@@ -7,7 +7,7 @@
  * Covers: splitting a message into text and emotes (Twitch ranges, then 7TV /
  * BTTV / FFZ by name), single-emote and gigantified sizes, stacked zero-width
  * emotes, shortening, the @name at the start of a reply, and picking the
- * message effect (ALL CAPS, ?!, lol, gg, o7, ...).
+ * message effects (ALL CAPS, ?!, lol, gg, o7, ...), which can play together.
  */
 (function () {
   'use strict';
@@ -181,23 +181,33 @@
     return t.replace(/[\p{Extended_Pictographic}‍️⃣\u{1F3FB}-\u{1F3FF}\u{1F1E6}-\u{1F1FF}\s]/gu, '') === '';
   }
 
-  // The one motion effect a message gets (the strongest that matches, in the
-  // order below), plus the effects that can go together with it.
+  // Every motion effect that matches, so they can all play together (each on
+  // its own layer, see layerWrap). Listed outer layer first.
+  // ALL CAPS and !!! both shake, so together they become one stronger shake:
+  // the caps shake, made harder by the number of !, and no separate !!! shake.
+  // "motion" is the first entry, kept for anything still reading one effect.
   // on: { caps, interrobang, manyBang, laugh, hype, o7, f, bang, question, quote, emojiOnly, long }
   function pickEffects(plain, body, on) {
     var t = String(plain || '').trim();
     var tail = (t.match(/[!?]+$/) || [''])[0];
-    var out = { motion: '', bangs: 0, emoji: false, quote: false, long: false, f: false };
+    var out = { motion: '', motions: [], bangs: 0, capsHard: false, emoji: false, quote: false, long: false, f: false };
     if (!t || !on) return out;
-    if (on.caps && !body.bigOnly && isShouting(body.text)) out.motion = 'caps';
-    else if (on.interrobang && tail.indexOf('!') >= 0 && tail.indexOf('?') >= 0) out.motion = 'interrobang';
-    else if (on.manyBang && /^!{3,}$/.test(tail)) { out.motion = 'manybang'; out.bangs = tail.length; }
-    else if (on.laugh && LAUGH_RE.test(t)) out.motion = 'laugh';
-    else if (on.hype && HYPE_RE.test(t)) out.motion = 'hype';
-    else if (on.o7 && O7_RE.test(t)) out.motion = 'o7';
-    else if (on.f && /^f$/i.test(t)) out.f = true;
-    else if (on.bang && /^!{1,2}$/.test(tail)) out.motion = 'bang';
-    else if (on.question && /^\?+$/.test(tail)) out.motion = 'question';
+    var m = out.motions;
+    var caps = !!on.caps && !body.bigOnly && isShouting(body.text);
+    var many = !!on.manyBang && /^!{3,}$/.test(tail);
+    if (caps) m.push('caps');
+    if (many) {
+      out.bangs = tail.length;
+      if (caps) out.capsHard = true; else m.push('manybang');
+    }
+    if (on.interrobang && tail.indexOf('!') >= 0 && tail.indexOf('?') >= 0) m.push('interrobang');
+    if (on.laugh && LAUGH_RE.test(t)) m.push('laugh');
+    if (on.hype && HYPE_RE.test(t)) m.push('hype');
+    if (on.o7 && O7_RE.test(t)) m.push('o7');
+    if (on.f && /^f$/i.test(t)) out.f = true;
+    if (on.bang && /^!{1,2}$/.test(tail)) m.push('bang');
+    if (on.question && /^\?+$/.test(tail)) m.push('question');
+    out.motion = m[0] || '';
     if (on.quote && QUOTE_TEXT_RE.test(t)) out.quote = true;
     if (on.emojiOnly && !body.bigOnly && isEmojiOnly(t)) out.emoji = true;
     if (on.long && Array.from(t).length >= 150) out.long = true;
@@ -215,8 +225,25 @@
   }
 
   // How hard a !!! message shakes: a little more for each extra !.
+  // --cs is the ALL CAPS shake, used when the message is also in caps.
   function bangVars(n) {
-    return '--fxs:' + Math.min(6, 1.5 + (n - 3) * 0.6).toFixed(1) + 'px;--fxn:' + Math.min(30, 8 + n * 2);
+    var px = Math.min(6, 1.5 + (n - 3) * 0.6).toFixed(1) + 'px';
+    var cs = Math.min(6, 2 + (n - 3) * 0.6).toFixed(1) + 'px';
+    return '--fxs:' + px + ';--cs:' + cs + ';--fxn:' + Math.min(30, 8 + n * 2);
+  }
+
+  // Wraps the message HTML in one span per moving effect, so their movements
+  // add up instead of the last one replacing the others. Sparkles (hype) are
+  // separate pieces, not a movement, so they get no layer.
+  function layerWrap(html, fx, cls) {
+    var c = cls || 'fxl';
+    var out = String(html);
+    var list = (fx && fx.motions) || [];
+    for (var i = list.length - 1; i >= 0; i--) {
+      if (list[i] === 'hype') continue;
+      out = '<span class="' + c + ' ' + c + '-' + list[i] + '">' + out + '</span>';
+    }
+    return out;
   }
 
   function sparklesHtml() {
@@ -234,5 +261,6 @@
     esc: esc, safeUrl: safeUrl, buildText: buildText, replySkip: replySkip,
     isShouting: isShouting, isEmojiOnly: isEmojiOnly, pickEffects: pickEffects,
     bangVars: bangVars, sparklesHtml: sparklesHtml, italicizeQuotes: italicizeQuotes,
+    layerWrap: layerWrap,
   };
 })();

@@ -8,10 +8,9 @@
 // free: there is nothing to intercept on every save, because there is no second
 // copy to keep in step. Only inactive profiles have a stored snapshot.
 //
-// Snapshots live in their own files (profiles\<id>.json), NOT in settings.
-// They used to sit inline in settings.profiles[].data, which meant every
-// settings save re-wrote every profile the user owns. settings now carries
-// only {id, name} per profile.
+// Snapshots live in their own files (profiles\<id>.json), NOT in settings,
+// so a settings save does not rewrite every profile. settings carries only
+// {id, name} per profile.
 //
 // Switching reloads the window. Tab modules keep internal state that never
 // resets (initTimers appends restored timers rather than replacing them, for

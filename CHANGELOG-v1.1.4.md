@@ -1,6 +1,18 @@
 # SPARK 1.1.4
 
-**Before you start:** no reconnect needed. Nothing here asks Twitch for new permissions.
+## ⚠️ Read this before you update
+
+**Nothing is deleted, and you don't need to reconnect Twitch.** But a few things will work or look different straight away. Check these after updating:
+
+- **Your giveaway's command.** Your giveaway keeps your entry word as its name and command. If your entry word had a space or a symbol in it (anything other than letters and numbers), it becomes `!giveaway`. Check it under Giveaway → **This giveaway**.
+- **Winners now come off the list after a draw.** This is switched on for the giveaway you already have. To keep winners in, untick **Take the winner out of the list after a draw** under **This giveaway**.
+- **Chat now confirms every giveaway entry**, even if you had chat replies off before. To keep chat quiet, untick **Confirm each entry in chat** under **Chat replies**.
+- **Your giveaway overlay shows more on stream.** The entry count now shows while the giveaway is open (it was meant to before but never showed), and the draw box now has a "Drawing a winner" heading. To hide them, untick **Show how many have entered** under **Style**, and clear the heading under **Style** → **Customise every setting** → **Draw box**.
+- **Viewers on your ignore list can no longer enter giveaways.**
+- **Bigger names on the wheel.** If your wheel's browser source is bigger than 600 px, the names on the wheel are now bigger than before.
+- **Going back to 1.1.0** after updating resets your giveaway settings, so stay on 1.1.4 once you've updated.
+
+The new Wheel chat commands are all switched off until you turn them on, so nothing changes in chat from the Wheel.
 
 ### Giveaway
 

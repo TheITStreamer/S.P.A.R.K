@@ -18,6 +18,7 @@ import { selectTab } from './tab-chrome.js';
 import { toast, uiConfirm } from './ui.js';
 import { songSnapshot, removeQueuedSong, quickAddSong, musicControl } from './songrequest-tab.js';
 import { commandExists, runCommandAsBroadcaster } from './commands-tab.js';
+import { initHomeLayout } from './home-layout.js';
 
 const { invoke } = window.__TAURI__.core;
 
@@ -35,6 +36,8 @@ let chat = [];
 let events = [];
 let lastRaider = '';
 let busy = {};                         // action id -> true while its call is running
+let homeOnScreen = true;               // false while another tab is open
+function homeShown(){ return homeOnScreen && !document.hidden; }
 
 // Baselines for the small "+3 this stream" lines and the running viewer
 // average. While live they are tied to that stream's start time and kept in
@@ -49,7 +52,14 @@ export function initHome(){
   const root = $('homeRoot');
   if(!root) return;
   root.innerHTML = template();
-  wire();
+  // The cards below the header are widgets: home-layout.js places them where
+  // they were left, and hands each of Home's own cards back here to wire up.
+  initHomeLayout({
+    host: $('hmLayout'),
+    editBtn: $('hmCustomise'),
+    builtinHtml,
+    afterRender: () => { wireBuiltins(); lastMusicHtml = ''; paintAll(); },
+  });
   try{ const t = JSON.parse(localStorage.getItem(TRACK_KEY) || 'null'); if(t && t.key) track = t; }catch(e){}
 
   window.addEventListener('spark-chat', onChat);
@@ -68,7 +78,15 @@ export function initHome(){
   setInterval(refreshStream, STREAM_MS);
   setInterval(refreshCounts, COUNTS_MS);
   setInterval(paintUptime, 1000);
-  setInterval(paintMusic, 2000);
+  setInterval(() => { if(homeShown()) paintMusic(); }, 2000);
+  // Home is only redrawn while it is on screen. Chat and events keep being
+  // collected either way, so opening Home shows everything straight away.
+  try{
+    new IntersectionObserver(en => {
+      homeOnScreen = en.some(x => x.isIntersecting);
+      if(homeOnScreen){ lastMusicHtml = ''; paintAll(); }
+    }).observe(root);
+  }catch(e){ homeOnScreen = true; }
   setInterval(paintEvents, 30 * 1000);   // keeps "5m ago" honest
 }
 
@@ -83,78 +101,82 @@ function statTile(id, label, hl){
 function template(){
   return `
   <div class="hm-wrap">
-    <div>
-      <div class="hm-title">Today's stream</div>
-      <div class="hm-sub" id="hmSub">Not live right now.</div>
+    <div class="hm-head">
+      <div>
+        <div class="hm-title">Today's stream</div>
+        <div class="hm-sub" id="hmSub">Not live right now.</div>
+      </div>
+      <button type="button" class="btn-sm btn-ghost" id="hmCustomise" title="Move, add or remove widgets">Customise</button>
     </div>
+    <div class="hm-layout" id="hmLayout"></div>
+  </div>`;
+}
 
-    <div class="hm-stats">
+// Home's own cards. Each is one widget; the ids inside stay the same so the
+// painting below finds them wherever they have been moved.
+function builtinHtml(id){
+  if(id === 'stats') return `<div class="hm-stats">
       ${statTile('viewers', 'Viewers', true)}
       ${statTile('followers', 'Followers')}
       ${statTile('subs', 'Subs')}
       ${statTile('bits', 'Bits this stream')}
-    </div>
-
-    <div class="hm-grid">
-      <div class="hm-col">
-        <div class="card">
-          <h2>Stream info</h2>
-          <div class="hm-info-title" id="hmTitle">–</div>
-          <div class="hint" style="margin-top:0" id="hmGame"></div>
-          <div class="row mt"><button type="button" class="btn-sm btn-ghost" id="hmEditInfo">Edit in Broadcast</button></div>
-        </div>
-        <div class="card">
-          <h2>Quick actions</h2>
-          <div class="hm-actions">
-            <button type="button" class="btn-gold" id="hmSpin">Spin wheel</button>
-            <button type="button" id="hmGiveaway">Giveaway</button>
-            <button type="button" id="hmAd">Run ad (60s)</button>
-            <button type="button" id="hmMarker">Stream marker</button>
-            <button type="button" id="hmShoutout">Shoutout</button>
-            <button type="button" id="hmRaid">Raid</button>
-          </div>
-        </div>
-        <div class="card">
-          <h2>Now playing</h2>
-          <div id="hmMusic"></div>
-          <div class="hm-send">
-            <input type="text" id="hmSongInput" placeholder="Add a song: name or YouTube link" maxlength="200">
-            <button type="button" class="btn-gold" id="hmSongAdd">Add</button>
-          </div>
-          <div class="hint" id="hmSongMsg" style="min-height:1.2em"></div>
-          <div class="row"><button type="button" class="btn-sm btn-ghost" id="hmOpenSr">Open Song Request</button></div>
-        </div>
+    </div>`;
+  if(id === 'info') return `<div class="card">
+      <h2>Stream info</h2>
+      <div class="hm-info-title" id="hmTitle">–</div>
+      <div class="hint" style="margin-top:0" id="hmGame"></div>
+      <div class="row mt"><button type="button" class="btn-sm btn-ghost" id="hmEditInfo">Edit in Broadcast</button></div>
+    </div>`;
+  if(id === 'actions') return `<div class="card">
+      <h2>Quick actions</h2>
+      <div class="hm-actions">
+        <button type="button" class="btn-gold" id="hmSpin">Spin wheel</button>
+        <button type="button" id="hmGiveaway">Giveaway</button>
+        <button type="button" id="hmAd">Run ad (60s)</button>
+        <button type="button" id="hmMarker">Stream marker</button>
+        <button type="button" id="hmShoutout">Shoutout</button>
+        <button type="button" id="hmRaid">Raid</button>
       </div>
-
-      <div class="hm-col">
-        <div class="card">
-          <h2>Chat</h2>
-          <div class="hm-chat" id="hmChat"></div>
-          <div class="hm-send">
-            <input type="text" id="hmChatInput" placeholder="Send a message to chat" maxlength="500">
-            <button type="button" class="btn-gold" id="hmChatSend">Send</button>
-          </div>
-        </div>
-        <div class="card">
-          <h2>Recent events</h2>
-          <div class="hm-events" id="hmEvents"></div>
-        </div>
+    </div>`;
+  if(id === 'music') return `<div class="card">
+      <h2>Now playing</h2>
+      <div id="hmMusic"></div>
+      <div class="hm-send">
+        <input type="text" id="hmSongInput" placeholder="Add a song: name or YouTube link" maxlength="200">
+        <button type="button" class="btn-gold" id="hmSongAdd">Add</button>
       </div>
-    </div>
-  </div>`;
+      <div class="hint" id="hmSongMsg" style="min-height:1.2em"></div>
+      <div class="row"><button type="button" class="btn-sm btn-ghost" id="hmOpenSr">Open Song Request</button></div>
+    </div>`;
+  if(id === 'chat') return `<div class="card">
+      <h2>Chat</h2>
+      <div class="hm-chat" id="hmChat"></div>
+      <div class="hm-send">
+        <input type="text" id="hmChatInput" placeholder="Send a message to chat" maxlength="500">
+        <button type="button" class="btn-gold" id="hmChatSend">Send</button>
+      </div>
+    </div>`;
+  if(id === 'events') return `<div class="card">
+      <h2>Recent events</h2>
+      <div class="hm-events" id="hmEvents"></div>
+    </div>`;
+  return '';
 }
 
-function wire(){
-  $('hmEditInfo').addEventListener('click', () => selectTab('broadcast'));
-  $('hmGiveaway').addEventListener('click', () => selectTab('giveaway'));
-  $('hmSpin').addEventListener('click', openWheel);
-  $('hmAd').addEventListener('click', runAd);
-  $('hmMarker').addEventListener('click', addMarker);
-  $('hmShoutout').addEventListener('click', openShoutout);
-  $('hmRaid').addEventListener('click', openRaid);
+// Runs each time the widgets are laid out again. Only cards that are on Home
+// are wired; the rest are simply not there.
+function on(id, ev, fn){ const el = $(id); if(el) el.addEventListener(ev, fn); }
+function wireBuiltins(){
+  on('hmEditInfo', 'click', () => selectTab('broadcast'));
+  on('hmGiveaway', 'click', () => selectTab('giveaway'));
+  on('hmSpin', 'click', openWheel);
+  on('hmAd', 'click', runAd);
+  on('hmMarker', 'click', addMarker);
+  on('hmShoutout', 'click', openShoutout);
+  on('hmRaid', 'click', openRaid);
 
-  $('hmChatSend').addEventListener('click', sendChat);
-  $('hmChatInput').addEventListener('keydown', e => { if(e.key === 'Enter'){ e.preventDefault(); sendChat(); } });
+  on('hmChatSend', 'click', sendChat);
+  on('hmChatInput', 'keydown', e => { if(e.key === 'Enter'){ e.preventDefault(); sendChat(); } });
 
   // Clicking a tile hides its number (some streamers would rather not watch
   // their numbers live). Saved in settings, so it sticks per profile.
@@ -166,10 +188,10 @@ function wire(){
     paintStats();
   }));
 
-  $('hmOpenSr').addEventListener('click', () => selectTab('songrequest'));
+  on('hmOpenSr', 'click', () => selectTab('songrequest'));
   // The x on an "up next" row. The list is rebuilt every 2 seconds, so the
   // click is caught on the box rather than on each button.
-  $('hmMusic').addEventListener('click', e => {
+  on('hmMusic', 'click', e => {
     const ctl = e.target && e.target.closest ? e.target.closest('button[data-music]') : null;
     if(ctl){ pressMusic(ctl.dataset.music); return; }
     const b = e.target && e.target.closest ? e.target.closest('button[data-rmq]') : null;
@@ -178,8 +200,8 @@ function wire(){
     lastMusicHtml = '';
     paintMusic();
   });
-  $('hmSongAdd').addEventListener('click', addSong);
-  $('hmSongInput').addEventListener('keydown', e => { if(e.key === 'Enter'){ e.preventDefault(); addSong(); } });
+  on('hmSongAdd', 'click', addSong);
+  on('hmSongInput', 'keydown', e => { if(e.key === 'Enter'){ e.preventDefault(); addSong(); } });
 }
 
 // ── Fetching ─────────────────────────────────────────────────────────────────
@@ -592,21 +614,23 @@ function addMarker(){
 // Music, which can take a few seconds.
 async function addSong(){
   const inp = $('hmSongInput');
+  if(!inp) return;
   const text = (inp.value || '').trim();
   if(!text || busy.song) return;
   busy.song = true;
-  const btn = $('hmSongAdd'); btn.disabled = true;
+  const btn = $('hmSongAdd'); if(btn) btn.disabled = true;
   setText('hmSongMsg', 'Looking for that song…');
   try{
     const ok = await quickAddSong(text);
     if(ok){ inp.value = ''; setText('hmSongMsg', 'Added to the queue.'); }
     else setText('hmSongMsg', 'Could not add that one. It may not have been found, be blocked, or the queue may be full.');
   }catch(e){ setText('hmSongMsg', errText(e)); }
-  finally{ busy.song = false; btn.disabled = false; lastMusicHtml = ''; paintMusic(); }
+  finally{ busy.song = false; if(btn) btn.disabled = false; lastMusicHtml = ''; paintMusic(); }
 }
 
 function sendChat(){
   const inp = $('hmChatInput');
+  if(!inp) return;
   const text = (inp.value || '').trim();
   if(!text) return;
   return guarded('chat', $('hmChatSend'), async () => {

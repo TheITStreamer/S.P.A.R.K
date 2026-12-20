@@ -174,13 +174,14 @@
                 cls: { emote: 'emote', big: 'emote-big', giant: 'emote-giant', stack: 'emote-stack', gif: 'msg-gif' } })
             : { html: renderMessage(d.message, d.emotes), bigOnly: false, text: String(d.message || '') };
           var fx = FXL ? FXL.pickEffects(body.plain != null ? body.plain : Array.from(String(d.message || '')).slice(skip).join(''), body, X.fx || {})
-                       : { motion: '' };
+                       : { motion: '', motions: [] };
           var isReply = !!X.reply && !!(d.reply_name || d.reply_login);
           var first = !!X.firstChat && !!d.first_msg;
 
           var cls = ['msg', 'role-' + roleOf(d)];
           if (d.action) cls.push('msg-action');
-          if (fx.motion) cls.push('fx-' + fx.motion);
+          (fx.motions || []).forEach(function (m) { cls.push('fx-' + m); });
+          if (fx.capsHard) cls.push('fx-caps-hard');
           if (fx.f) cls.push('fx-f');
           if (fx.quote) { cls.push('fx-quote'); body.html = FXL.italicizeQuotes(body.html, 'msg-quote'); }
           if (fx.emoji) cls.push('fx-emoji');
@@ -219,8 +220,9 @@
           html += '<span class="msg-name"' + (ns ? ' style="' + esc(ns) + '"' : '') + '>' + esc(d.display || d.username) + '</span>';
           var pr = X.pronouns ? (d.pronoun || PRONOUNS[login]) : '';
           if (pr) html += '<span class="msg-pronoun">' + esc(pr) + '</span>';
-          html += '<span class="msg-text"' + (d.action ? ' style="font-style:italic"' : '') + '>' + body.html + '</span>';
-          if (fx.motion === 'hype' && FXL) html += FXL.sparklesHtml();
+          html += '<span class="msg-text"' + (d.action ? ' style="font-style:italic"' : '') + '>'
+                + (FXL && FXL.layerWrap ? FXL.layerWrap(body.html, fx, 'fx-layer') : body.html) + '</span>';
+          if ((fx.motions || []).indexOf('hype') >= 0 && FXL) html += FXL.sparklesHtml();
           row.innerHTML = html + '</div>';
           insert(row);
         },
@@ -649,8 +651,8 @@
               lvl++; tot = 0;                 // level up
             }
             htSend('progress');
-            // 2.5s, not 1.1s. The old rate rebuilt the widget faster than it
-            // could settle, which read as constant flicker in a small preview.
+            // Every 2.5s, so the widget settles between updates instead of
+            // flickering in a small preview.
           }, 2500);
         }
         setTimeout(htStart, 400);

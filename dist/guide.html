@@ -184,7 +184,7 @@ body.mode-detailed .v-focused{display:none}
     <tr><th>Thing</th><th>What it does</th></tr>
     <tr><td><b>Dock</b> (bottom)</td><td>Every tab. Drag tabs left or right to reorder. The arrow on the right makes it compact.</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd></td><td>Jump to any tab by typing its name.</td></tr>
-    <tr><td><b>Status lights</b> (top)</td><td>Chat, Bot, Pear and Overlays. Hover one to see what's wrong. Overlays shows how many are open in OBS.</td></tr>
+    <tr><td><b>Status lights</b> (top)</td><td>Chat, Bot, Pear and Overlays. Hover one to see what's wrong. Click Pear when it is not connected to reconnect. Overlays shows how many are open in OBS, and turns red if too many connect at once (usually a browser source stuck reloading: refresh your SPARK sources in OBS).</td></tr>
     <tr><td><b>Setup</b></td><td>The setup checklist. Click a step to go to the right tab.</td></tr>
     <tr><td><b>Simulate</b></td><td>Fake Twitch events to test overlays and commands. <a href="#simulate">More below</a>.</td></tr>
     <tr><td><b>Notes</b> (right edge)</td><td>Click the tab on the right edge. A notepad slides out. Saves as you type. One notepad for every profile.</td></tr>
@@ -239,6 +239,13 @@ body.mode-detailed .v-focused{display:none}
     <li><b>Now playing</b>: current song and the queue. Previous, Play/Pause and Next control Pear Desktop. ✕ removes a song. Type a name or YouTube link to add one.</li>
     <li><b>Chat</b> and <b>Recent events</b>: a small chat box and what just happened.</li>
   </ul>
+  <h3>Customise</h3>
+  <ul>
+    <li>Click <b>Customise</b> (top right). Drag a card by its grip to move it. ✕ takes it off Home.</li>
+    <li><b>+ Add widget</b> adds cards from other tabs: Giveaway, Goal, Tasks, Dates, Counter, Timer, Command buttons, Check-ins, Quotes, Poll &amp; prediction.</li>
+    <li>⚙ changes what a card shows. <b>Reset layout</b> puts Home back how it started.</li>
+    <li>Press <b>Done</b> when finished. The layout is saved.</li>
+  </ul>
   <details><summary>More</summary><div>
     <ul>
       <li>Shoutout popup can send a Twitch /shoutout, run your own <code>!so</code>, or both.</li>
@@ -269,6 +276,28 @@ body.mode-detailed .v-focused{display:none}
 </ul>
 <h3>Chat and Recent events</h3>
 <p>A small chat box so you can keep an eye on chat, and a list of follows, subs, cheers and raids as they happen.</p>
+<h3>Customise</h3>
+<p>Click <strong>Customise</strong> at the top right of Home to change what is on it. Every card, Home's own included, can be moved and removed.</p>
+<ul>
+<li>Drag a card by the grip on its bar to move it. Drop it in the full-width row at the top or in either column. Near the top or bottom of the window the page scrolls for you.</li>
+<li>✕ takes a card off Home. Nothing is deleted from the tab it came from, and you can add it back with <strong>+ Add widget</strong>.</li>
+<li><strong>+ Add widget</strong> lists the cards you can add. Giveaway, Goal, Counter, Timer and Command buttons ask what to show first, and you can add more than one of each. ⚙ on a card changes it later.</li>
+<li><strong>Reset layout</strong> puts Home back the way it started and takes off the cards you added.</li>
+<li>Press <strong>Done</strong> at the top right when you are finished. The layout is saved with your settings.</li>
+</ul>
+<h3>Widgets you can add</h3>
+<ul>
+<li><strong>Giveaway</strong>: the entries and people in one giveaway, open or closed, with Open, Close and Draw. The winner shows in a pop-up message and under the buttons.</li>
+<li><strong>Goal</strong>: one goal as a bar, a percent, or both.</li>
+<li><strong>Tasks</strong>: your own tasks (not viewers') to tick off, a box to add one, and the Pomodoro timer with Start, Pause, Skip and Reset when Pomodoro is on.</li>
+<li><strong>Dates</strong>: birthdays and other saved dates, plus countdowns, coming up in the next two weeks. Today's are highlighted.</li>
+<li><strong>Counter</strong>: one counter's number, with optional − and + buttons that move it by its step.</li>
+<li><strong>Timer</strong>: one timer's time with Start, Pause, Reset and Hide. Hide keeps it off the overlay while it keeps counting. Start here works like Play in the Timers tab, so the category rule does not stop it.</li>
+<li><strong>Command buttons</strong>: up to 12 of your commands, each run as if you typed it, skipping cooldowns like your own chat messages do.</li>
+<li><strong>Check-ins</strong>: who got First Claim this stream and how many checked in to each check-in.</li>
+<li><strong>Quotes</strong>: the newest quote and a box to add one, saved with today's date and your current category.</li>
+<li><strong>Poll &amp; prediction</strong>: live results while one is running, including ones started on twitch.tv (checked every 15 seconds).</li>
+</ul>
 </div>
 </section>
 
@@ -445,6 +474,7 @@ body.mode-detailed .v-focused{display:none}
       <li>Optional font, colour, start sound, end sound and end message.</li>
       <li><b>Save as Preset</b>: add the same timer again with one click.</li>
       <li><b>Auto-resume</b>: picks up where it was when SPARK reopens.</li>
+      <li><b>Hide from overlay</b>: off stream, still counting in SPARK.</li>
       <li>Every timer has a gold number. Numbers close up when one is removed (1, 2, 3, never gaps).</li>
       <li>A finished timer stays 10 seconds, then fades.</li>
     </ul>
@@ -472,6 +502,7 @@ body.mode-detailed .v-focused{display:none}
 <li>Optionally set a start sound, an end sound, and an end message that appears on the overlay when the timer runs out.</li>
 <li><strong>Save as Preset</strong> keeps the setup so you can add it again later with one click.</li>
 <li><strong>Auto-resume</strong> remembers where the timer was and picks it back up when SPARK reopens.</li>
+<li><strong>Hide from overlay</strong> keeps a timer off stream while it keeps counting in SPARK. Untick it to show it again. The Timer widget on Home has a Hide/Show button that does the same.</li>
 </ul>
 <h3>Starting a timer</h3>
 <ul>
@@ -712,7 +743,7 @@ body.mode-detailed .v-focused{display:none}
       <li>Box width, max width, shorten long messages, tilt.</li>
       <li><b>Replies</b> show a "Replying to" bar. <b>First-time chatters</b> get an outline and a label.</li>
       <li>Entry animation, direction, speed, and fading old messages.</li>
-      <li><b>Message effects</b>: ALL CAPS shakes, <code>?!</code> jolts, <code>!!!</code> shakes harder, lol wobbles, gg sparkles, o7 salutes, F fades grey, emoji-only shows big. Each has a switch, plus All on / All off.</li>
+      <li><b>Message effects</b>: ALL CAPS shakes, <code>?!</code> jolts, <code>!!!</code> shakes harder, lol wobbles, gg sparkles, o7 salutes, F fades grey, emoji-only shows big. Each has a switch, plus All on / All off. Several can play at once; caps + <code>!!!</code> = one bigger shake.</li>
     </ul>
   </div></details>
   <details><summary>Emotes &amp; badges</summary><div>
@@ -789,7 +820,7 @@ body.mode-detailed .v-focused{display:none}
 </ul>
 <h3>Motion</h3>
 <p>Entry animation, its direction and speed, and fading old messages.</p>
-<p>Message effects play based on what a message says: ALL CAPS shakes, ?! jolts and flashes, !!! shakes harder the more there are, lol and KEKW wobble, gg and lets go sparkle, o7 salutes, F fades in grey, ! pops, ? tilts, text in "quotes" goes italic, emoji-only messages show big, and very long messages arrive slower. Each has its own switch, plus All on and All off. When a message matches more than one, the one higher in the list wins.</p>
+<p>Message effects play based on what a message says: ALL CAPS shakes, ?! jolts and flashes, !!! shakes harder the more there are, lol and KEKW wobble, gg and lets go sparkle, o7 salutes, F fades in grey, ! pops, ? tilts, text in "quotes" goes italic, emoji-only messages show big, and very long messages arrive slower. Each has its own switch, plus All on and All off. When a message matches more than one, they all play together, so POGGERS!!! gets big caps, sparkles and a shake. ALL CAPS with !!! becomes one stronger shake rather than two.</p>
 <h3>Emotes and badges</h3>
 <ul>
 <li>7TV, BTTV and FFZ emotes load for your channel when Twitch connects. <strong>Reload emotes</strong> picks up ones you just added. If a service is down, the status line says which.</li>
@@ -890,9 +921,10 @@ body.mode-detailed .v-focused{display:none}
     <tr><td>Trigger a SPARK tool</td><td>Spin the wheel, run the giveaway, start a timer, move a counter or goal, roll credits, control pomodoro</td></tr>
     <tr><td>Wait</td><td>Pauses before the next step</td></tr>
     <tr><td>Show on overlay</td><td>Text, image, or WebM/MP4 video on screen for a few seconds</td></tr>
+    <tr><td>Shoutout card</td><td>Their picture, name, your message and their last game, in one of 14 styles</td></tr>
     <tr><td>Press a key</td><td>Presses a hotkey on your PC. Use F13 to F24 so nothing else reacts.</td></tr>
   </table>
-  <div class="warn"><b>Show on overlay</b> needs the Commands overlay URL (top of the tab) added to OBS as its own browser source. It is not part of the Master Overlay.</div>
+  <div class="warn"><b>Show on overlay</b> and <b>Shoutout card</b> need the Commands overlay URL (top of the tab) added to OBS as its own browser source. It is not part of the Master Overlay.</div>
   <details><summary>Triggers: runs on its own</summary><div>
     <ul>
       <li>Channel point reward.</li>
@@ -919,6 +951,7 @@ body.mode-detailed .v-focused{display:none}
       <tr><td><code>{args}</code></td><td>Everything typed after the command</td></tr>
       <tr><td><code>{targetusername}</code></td><td>The person named (for shoutouts). Falls back to who ran it.</td></tr>
       <tr><td><code>{targetavatar}</code></td><td>Their profile picture</td></tr>
+      <tr><td><code>{targetgame}</code></td><td>The game they last streamed</td></tr>
       <tr><td><code>{uptime}</code> <code>{game}</code> <code>{followers}</code> <code>{song}</code></td><td>What they say</td></tr>
     </table>
     <div class="warn">For shoutouts use <code>{targetusername}</code>, not <code>{user}</code> or <code>{arg1}</code>. <code>{user}</code> is your mod, and <code>{arg1}</code> keeps the @.</div>
@@ -964,6 +997,7 @@ body.mode-detailed .v-focused{display:none}
 <li><strong>Trigger a SPARK tool</strong> drives another tab: spin the wheel, open or draw the giveaway, start a timer, move a counter or goal bar, roll the credits, control the pomodoro. If that tool is switched off in Settings the step is skipped and the rest still runs.</li>
 <li><strong>Wait</strong> pauses before the next step. It only affects that one run.</li>
 <li><strong>Show on overlay</strong> puts text, an image, or a WebM or MP4 video on screen for a few seconds, on the Commands overlay. Its settings are split into What shows, Where, How it moves and Look. The image can come from a file, a web link, or the profile picture of whoever is @mentioned, which is what makes a shoutout work. Placement is a preset corner or exact X/Y in px or %. Text can reveal itself with a typewriter, word-by-word or letter-pop effect. <strong>Padding</strong> sets the space between the content and the border. The seconds on screen start after the reveal finishes.</li>
+<li><strong>Shoutout card</strong> shows a card for whoever is named after the command (<code>!so @someone</code>), or the raider when a raid sets it off: their profile picture, name, your message, and the game they last streamed over that game's box art. On a raid it can also say how many came. Pick one of 14 styles (Pastel, Glass, Neon, Bold, Paper, Minimal, Arcade, Comic, Holo, Ticket, Polaroid, Banner, Cozy, Midnight), then change the accent, card and text colours, font, picture shape, size, corner roundness, how strong the game picture is, and glow under <strong>Look</strong>. Choose how it comes in and how it leaves, where it sits, and how long it stays. A preview under the settings redraws as you change things, and <strong>Test on overlay</strong> shows your own channel as if it raided with 24. It uses the Commands overlay, like Show on overlay. Home's Shoutout button runs your <code>!so</code>, so a card in <code>!so</code> shows from there too.</li>
 <li><strong>Press a key</strong> presses a key combination as if you typed it, for software that only listens for hotkeys. Modifiers are ctrl, shift, alt and win, joined with +; the last part is the key. F13 to F24 are the safe choice, since no keyboard has them and nothing else reacts by accident. The keypress goes to whichever window has focus at that moment.</li>
 </ul>
 <h3>Who and when</h3>
@@ -986,7 +1020,7 @@ body.mode-detailed .v-focused{display:none}
 <h3>Variables</h3>
 <p>A variable is a placeholder that SPARK swaps for the real thing when the command runs. Type <code>Thanks for the follow, {user}!</code> and chat sees the viewer's name. The full list is under <strong>Variables you can use</strong>, grouped by topic, each showing what it turns into. The preview under each box shows exactly what chat will get.</p>
 <p>The ones you will use most: <code>{user}</code> for who ran the command, <code>{args}</code> for whatever they typed after it, plus <code>{uptime}</code>, <code>{game}</code>, <code>{followers}</code> and <code>{song}</code>.</p>
-<p><strong>For shoutouts</strong>, <code>{targetusername}</code>, <code>{targetavatar}</code>, <code>{targetfollowage}</code> and <code>{targetaccountage}</code> follow the name the viewer typed, so <code>!so CoolViewer42</code> gives CoolViewer42's details. With no name typed, they fall back to whoever ran the command. Use <code>{targetusername}</code>, not <code>{user}</code> (that is your mod who typed it) or <code>{arg1}</code> (that keeps the @ and breaks links).</p>
+<p><strong>For shoutouts</strong>, <code>{targetusername}</code>, <code>{targetavatar}</code>, <code>{targetgame}</code>, <code>{targetfollowage}</code> and <code>{targetaccountage}</code> follow the name the viewer typed, so <code>!so CoolViewer42</code> gives CoolViewer42's details. With no name typed, they fall back to whoever ran the command. Use <code>{targetusername}</code>, not <code>{user}</code> (that is your mod who typed it) or <code>{arg1}</code> (that keeps the @ and breaks links).</p>
 <h3>Auto messages</h3>
 <ul>
 <li>Rotating messages SPARK posts on its own, like the classic "follow me on…" plug.</li>
@@ -1316,7 +1350,9 @@ body.mode-detailed .v-focused{display:none}
   </ol>
   <ul>
     <li>Click the category box to see the 12 most-watched categories.</li>
-    <li><b>Presets</b> save title, category and tags together. Loading one still needs Apply.</li>
+    <li><b>Your recent categories</b>: the last 8 you applied. One click picks one.</li>
+    <li><b>Tags follow the category</b> (on by default): picking a category puts back the tags you last applied with it. Title stays.</li>
+    <li><b>Presets</b> save title, category and tags together. Loading one still needs Apply, unless you tick <b>Send to Twitch as soon as I load a preset</b>.</li>
     <li><b>Revert</b> puts back what Twitch has now.</li>
     <li>Tags: no spaces, max 10, 25 characters each.</li>
   </ul>
@@ -1352,11 +1388,13 @@ body.mode-detailed .v-focused{display:none}
 <ul>
 <li>Edit your title, category and tags, then click <strong>Apply to Twitch</strong>. Nothing is sent until you do. A dot on the button means you have unsaved changes.</li>
 <li>The category box searches Twitch as you type. Click it before typing to see the 12 most-watched categories right now.</li>
+<li><strong>Your recent categories</strong> shows the last 8 categories you applied, newest first, so you can switch back with one click. The category on your channel when SPARK opens is added too. <strong>Clear</strong> empties the list but keeps the tags SPARK remembers.</li>
+<li><strong>Tags follow the category</strong> (on by default): each time Twitch accepts an Apply, SPARK remembers the tags that went out with that category. Picking that category again later, from search, popular or recent, puts those tags back. Your title is never touched. A category you have never applied leaves your tags as they are. Untick it to keep your tags when you change category.</li>
 <li>Tags cannot contain spaces, so any you type are removed. Twitch allows 10 tags of 25 characters each.</li>
 <li><strong>Revert</strong> puts everything back to what Twitch has now.</li>
 </ul>
 <h3>Presets</h3>
-<p>A preset stores the title, category and tags together. Set them how you want, name it and click <strong>Save current</strong>. Loading it later fills all three in at once, handy when you switch games mid-stream. Loading does not send anything to Twitch; you still press Apply. Saving under a name you already used replaces that preset.</p>
+<p>A preset stores the title, category and tags together. Set them how you want, name it and click <strong>Save current</strong>. Loading it later fills all three in at once, handy when you switch games mid-stream. Loading does not send anything to Twitch; you still press Apply. Tick <strong>Send to Twitch as soon as I load a preset</strong> and the button becomes <strong>Load &amp; apply</strong>, which sends it straight away. If Twitch refuses, the reason shows above the fields. Saving under a name you already used replaces that preset.</p>
 <h3>Stream markers</h3>
 <p>A marker bookmarks the current moment so you can jump straight to it when editing the VOD. Use the <strong>Stream Marker</strong> button, <code>!mark</code> in chat (mods and you, with an optional note like <code>!mark clutch play</code>), or the hotkey <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>M</kbd>, which works even while a game has focus. Change or turn off the hotkey in Settings. Markers only work while you are live.</p>
 <h3>Status</h3>

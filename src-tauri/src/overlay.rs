@@ -27,6 +27,7 @@ const CHAT_DEFAULTS: &str = include_str!("../../dist/js/chat-defaults.js");
 const CREDITS_DEFAULTS: &str = include_str!("../../dist/js/credits-defaults.js");
 const DIY_RUNTIME:   &str = include_str!("../../dist/js/diy-runtime.js");
 const CHAT_FX:       &str = include_str!("../../dist/js/chat-fx.js");
+const SOCARD_JS:     &str = include_str!("../../dist/js/socard-render.js");
 
 pub fn start_server(app: tauri::AppHandle) {
     std::thread::spawn(move || {
@@ -97,14 +98,10 @@ fn js(req: tiny_http::Request, body: &str) {
 // NO Access-Control-Allow-Origin here, deliberately.
 //
 // This is /events — the live feed of chat messages, viewer names and every
-// tool's state. It used to send "*", which meant ANY WEBSITE open in ANY
-// browser could fetch http://localhost:4747/events and read the response.
-// Browse to a hostile page while SPARK is running and it could quietly siphon
-// your entire chat.
+// tool's state. With "*" here, any website open in any browser could read it.
 //
 // The overlays do not need the header: they are SERVED BY THIS SERVER, so
-// their fetch('/events') is same-origin and CORS never applies. Removing it
-// costs nothing and closes the hole.
+// their fetch('/events') is same-origin and CORS never applies.
 fn json_resp(req: tiny_http::Request, body: String) {
     let mut r = Response::from_string(body);
     r.add_header(Header::from_bytes(&b"Content-Type"[..],    &b"application/json"[..]).unwrap());
@@ -118,9 +115,9 @@ fn handle(app: &tauri::AppHandle, request: tiny_http::Request) {
 
     // CORS preflight.
     //
-    // The wildcard was removed from /events and from the overlay PAGES — those
-    // are the sensitive ones and neither needs it, because overlays are served
-    // by this same server and are therefore same-origin.
+    // There is no wildcard on /events or the overlay PAGES — those are the
+    // sensitive ones and neither needs it, because overlays are served by this
+    // same server and are therefore same-origin.
     //
     // It remains on:
     //   /fonts.css and /fonts/<file>  the app window links these from a
@@ -176,6 +173,7 @@ fn handle(app: &tauri::AppHandle, request: tiny_http::Request) {
         "/js/credits-defaults.js" => { js(request, CREDITS_DEFAULTS); return; }
         "/js/diy-runtime.js"      => { js(request, DIY_RUNTIME);      return; }
         "/js/chat-fx.js"          => { js(request, CHAT_FX);          return; }
+        "/js/socard-render.js"    => { js(request, SOCARD_JS);        return; }
         "/fonts.css"              => { serve_fonts_css(app, request);  return; }
         _ => {}
     }
@@ -195,6 +193,19 @@ fn handle(app: &tauri::AppHandle, request: tiny_http::Request) {
         // A long-poll can wait up to 25s. Running it on its own thread keeps
         // the 16 workers free for pages, fonts, sounds and images, however
         // many overlays and D.I.Y widgets are open in OBS.
+        //
+        // At most MAX_EVENT_WAITERS are held open at once. Above that the
+        // request is answered "busy" straight away (the overlay waits a moment
+        // and asks again), so a browser source stuck reloading cannot pile up
+        // threads. Each refusal is counted for the status strip's warning.
+        let shared = app.state::<Shared>();
+        if shared.overlay_clients.load(Ordering::SeqCst) >= MAX_EVENT_WAITERS {
+            shared.overlay_refused.fetch_add(1, Ordering::SeqCst);
+            let mut r = Response::from_string("busy").with_status_code(503);
+            r.add_header(Header::from_bytes(&b"Retry-After"[..], &b"2"[..]).unwrap());
+            let _ = request.respond(r);
+            return;
+        }
         let app = app.clone();
         std::thread::spawn(move || serve_events(&app, request, &url));
         return;
@@ -203,7 +214,7 @@ fn handle(app: &tauri::AppHandle, request: tiny_http::Request) {
     let _ = request.respond(Response::from_string("not found").with_status_code(404));
 }
 
-// The Master Overlay page used to keep its box positions in the browser source
+// A Master Overlay page can carry box positions saved in the browser source
 // itself. The first time it connects to a SPARK that has no layout yet, it
 // sends those positions here so the Master Overlay tab starts from what is
 // already on stream. Accepted only:
@@ -278,6 +289,9 @@ fn host_allowed(request: &tiny_http::Request) -> bool {
     };
     matches!(name.as_str(), "localhost" | "127.0.0.1" | "[::1]")
 }
+
+// Most /events requests held open at once. A normal setup uses well under 20.
+const MAX_EVENT_WAITERS: u64 = 64;
 
 // Decrements the live-overlay count however serve_events returns.
 struct ClientGuard<'a>(&'a std::sync::atomic::AtomicU64);
@@ -429,15 +443,17 @@ const DIY_HOST_TEMPLATE: &str = r#"<!DOCTYPE html>
 .emote-stack{display:inline-grid;vertical-align:middle}
 .emote-stack>img{grid-area:1/1;justify-self:center;align-self:center}
 .msg[class*="fx-"] .msg-text{display:inline-block}
-.msg.fx-caps .msg-text{font-size:1.25em;font-weight:900;animation:spk-fx-shake .3s linear infinite}
-.msg.fx-interrobang .msg-text{animation:spk-fx-jolt .55s ease-out .4s 2 both}
-.msg.fx-manybang .msg-text{animation:spk-fx-shake .12s linear .4s var(--fxn,12) both}
-.msg.fx-laugh .msg-text{transform-origin:50% 100%;animation:spk-fx-laugh .5s ease-in-out .4s 4 both}
+.fx-layer{display:inline-block}
+.msg.fx-caps .msg-text{font-size:1.25em;font-weight:900}
+.msg.fx-caps .fx-layer-caps{animation:spk-fx-caps .3s linear infinite}
+.msg.fx-interrobang .fx-layer-interrobang{animation:spk-fx-jolt .55s ease-out .4s 2 both}
+.msg.fx-manybang .fx-layer-manybang{animation:spk-fx-shake .12s linear .4s var(--fxn,12) both}
+.msg.fx-laugh .fx-layer-laugh{transform-origin:50% 100%;animation:spk-fx-laugh .5s ease-in-out .4s 4 both}
 .msg.fx-hype .msg-inner{position:relative}
-.msg.fx-o7 .msg-text{animation:spk-fx-salute .6s cubic-bezier(.2,1.4,.5,1) .4s 1 both}
+.msg.fx-o7 .fx-layer-o7{animation:spk-fx-salute .6s cubic-bezier(.2,1.4,.5,1) .4s 1 both}
 .msg.fx-f .msg-inner{filter:grayscale(1);opacity:.8;animation:spk-in-fade 2s ease both}
-.msg.fx-bang .msg-text{animation:spk-fx-pop .45s cubic-bezier(.3,1.6,.5,1) .4s 1 both}
-.msg.fx-question .msg-text{transform-origin:50% 90%;animation:spk-fx-tilt 1.6s ease-in-out .4s 1 both}
+.msg.fx-bang .fx-layer-bang{animation:spk-fx-pop .45s cubic-bezier(.3,1.6,.5,1) .4s 1 both}
+.msg.fx-question .fx-layer-question{transform-origin:50% 90%;animation:spk-fx-tilt 1.6s ease-in-out .4s 1 both}
 .msg-quote{font-style:italic}
 .msg.fx-emoji .msg-text{font-size:2.6em;line-height:1.1}
 .msg.fx-long,.msg.fx-long .msg-inner{animation-duration:1.1s}
@@ -447,6 +463,7 @@ const DIY_HOST_TEMPLATE: &str = r#"<!DOCTYPE html>
 @keyframes spk-fx-tilt{0%,100%{transform:rotate(0)}20%{transform:rotate(-7deg)}45%{transform:rotate(6deg)}70%{transform:rotate(-3deg)}}
 @keyframes spk-fx-jolt{0%{transform:none;text-shadow:none}15%{transform:translate(-4px,-2px) scale(1.12);text-shadow:0 0 14px var(--flash,#ffd23f),0 0 2px var(--flash,#ffd23f)}35%{transform:translate(4px,1px) scale(1.05)}55%{transform:translate(-2px,0)}100%{transform:none;text-shadow:none}}
 @keyframes spk-fx-shake{0%{transform:translate(0,0)}25%{transform:translate(var(--fxs,2px),calc(var(--fxs,2px) * -.5)) rotate(-1deg)}50%{transform:translate(calc(var(--fxs,2px) * -1),calc(var(--fxs,2px) * .5))}75%{transform:translate(calc(var(--fxs,2px) * .5),var(--fxs,2px)) rotate(1deg)}100%{transform:translate(0,0)}}
+@keyframes spk-fx-caps{0%{transform:translate(0,0)}25%{transform:translate(var(--cs,1px),calc(var(--cs,1px) * -1)) rotate(-.6deg)}50%{transform:translate(calc(var(--cs,1px) * -1),var(--cs,1px))}75%{transform:translate(var(--cs,1px),var(--cs,1px)) rotate(.6deg)}100%{transform:translate(0,0)}}
 @keyframes spk-fx-laugh{0%,100%{transform:rotate(0) translateY(0)}25%{transform:rotate(-4deg) translateY(-2px)}75%{transform:rotate(4deg) translateY(-2px)}}
 @keyframes spk-fx-salute{0%{transform:translateY(16px);opacity:.3}60%{transform:translateY(-5px);opacity:1}100%{transform:translateY(0);opacity:1}}
 @keyframes spk-fx-spark{0%{transform:translate(0,0) scale(.4);opacity:0}20%{opacity:1}100%{transform:translate(var(--dx),var(--dy)) scale(1.1) rotate(90deg);opacity:0}}
@@ -686,13 +703,13 @@ fn serve_diy_icon(app: &tauri::AppHandle, request: tiny_http::Request, url: &str
     };
     let path = match path { Some(p) if !p.is_empty() => p, _ => {
         let _ = request.respond(Response::from_string("").with_status_code(404)); return; } };
-    match std::fs::read(&path) {
-        Ok(bytes) => {
+    match std::fs::File::open(&path) {
+        Ok(file) => {
             let ct = match path.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
                 "png" => "image/png", "jpg" | "jpeg" => "image/jpeg", "gif" => "image/gif",
                 "webp" => "image/webp", "svg" => "image/svg+xml", _ => "application/octet-stream",
             };
-            let mut r = Response::from_data(bytes);
+            let mut r = Response::from_file(file);
             r.add_header(Header::from_bytes(&b"Content-Type"[..], ct.as_bytes()).unwrap());
             r.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
             let _ = request.respond(r);
@@ -729,15 +746,15 @@ fn serve_command_image(app: &tauri::AppHandle, request: tiny_http::Request, url:
     let path = match path { Some(p) if !p.is_empty() => p, _ => {
         let _ = request.respond(Response::from_string("").with_status_code(404)); return; } };
 
-    match std::fs::read(&path) {
-        Ok(bytes) => {
+    match std::fs::File::open(&path) {
+        Ok(file) => {
             let ct = match path.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
                 "png" => "image/png", "jpg" | "jpeg" => "image/jpeg", "gif" => "image/gif",
                 "webp" => "image/webp", "svg" => "image/svg+xml",
                 "webm" => "video/webm", "mp4" => "video/mp4",
                 _ => "application/octet-stream",
             };
-            let mut r = Response::from_data(bytes);
+            let mut r = Response::from_file(file);
             r.add_header(Header::from_bytes(&b"Content-Type"[..], ct.as_bytes()).unwrap());
             // Belt and braces alongside the ?v= stamp the frontend adds: the URL
             // is otherwise identical after swapping the file, and a cached copy
@@ -803,8 +820,8 @@ fn serve_font_file(app: &tauri::AppHandle, request: tiny_http::Request, file: &s
         return;
     }
     let path = crate::fonts_dir(app).join(&file);
-    match std::fs::read(&path) {
-        Ok(bytes) => {
+    match std::fs::File::open(&path) {
+        Ok(fh) => {
             let ct = match file.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
                 "ttf"   => "font/ttf",
                 "otf"   => "font/otf",
@@ -812,7 +829,7 @@ fn serve_font_file(app: &tauri::AppHandle, request: tiny_http::Request, file: &s
                 "woff2" => "font/woff2",
                 _       => "application/octet-stream",
             };
-            let mut r = Response::from_data(bytes);
+            let mut r = Response::from_file(fh);
             r.add_header(Header::from_bytes(&b"Content-Type"[..], ct.as_bytes()).unwrap());
             // OBS's browser source is a plain Chromium; a font loaded from a
             // stylesheet still needs CORS to be allowed explicitly.
@@ -841,8 +858,8 @@ fn serve_diy_sound(app: &tauri::AppHandle, request: tiny_http::Request, url: &st
     let path = match path { Some(p) if !p.is_empty() => p, _ => {
         let _ = request.respond(Response::from_string("").with_status_code(404)); return; } };
 
-    match std::fs::read(&path) {
-        Ok(bytes) => {
+    match std::fs::File::open(&path) {
+        Ok(file) => {
             let ct = match path.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
                 "mp3"        => "audio/mpeg",
                 "ogg"        => "audio/ogg",
@@ -852,7 +869,7 @@ fn serve_diy_sound(app: &tauri::AppHandle, request: tiny_http::Request, url: &st
                 "webm"       => "audio/webm",
                 _            => "application/octet-stream",
             };
-            let mut r = Response::from_data(bytes);
+            let mut r = Response::from_file(file);
             r.add_header(Header::from_bytes(&b"Content-Type"[..], ct.as_bytes()).unwrap());
             r.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
             let _ = request.respond(r);

@@ -531,3 +531,11 @@ export async function initGoals(){
   buildLeft();
   window.addEventListener('spark-twitch-status',e=>{ if(e.detail?.connected) { /* rewards auto-load elsewhere */ } });
 }
+
+// ── Home widget ────────────────────────────────────────────────────────────────
+export function goalsHomeList(){ return bars.map(b => ({ id: b.id, name: b.name || 'Goal' })); }
+export function goalHomeState(id){
+  const b = bars.find(x => x.id === id); if(!b) return null;
+  const ms = (b.milestones || [])[b.currentMilestone] || { target: 100, label: '' };
+  return { id: b.id, name: b.name || 'Goal', current: Number(b.current) || 0, target: Number(ms.target) || 0, label: ms.label || '' };
+}

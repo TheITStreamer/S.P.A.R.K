@@ -1,10 +1,9 @@
 // ── Twitch token storage (OS keychain) ───────────────────────────────────────
-// Broadcaster and bot access/refresh tokens used to live inside
-// spark-data.json next to everything else — a live Twitch credential, in
-// plain text, readable by anything with access to the user's profile
-// (malware, another local account, a stolen backup). They now live in the
-// OS's own secure credential store instead: Windows Credential Manager on
-// Windows, Keychain Services on macOS, Secret Service on *nix.
+// Broadcaster and bot access/refresh tokens live in the OS's own secure
+// credential store, never in spark-data.json, where a live Twitch credential
+// would sit in plain text for anything with access to the user's profile
+// (malware, another local account, a stolen backup): Windows Credential
+// Manager on Windows, Keychain Services on macOS, Secret Service on *nix.
 //
 // Unlike the rest of AppData, tokens are written here directly by the few
 // call sites that actually change them (twitch.rs: login, refresh, logout),
@@ -85,10 +84,9 @@ pub fn migrate(path: &std::path::Path, data: &mut crate::AppData) {
     // all) instead of waiting for some unrelated save to scrub it.
     crate::save_to_disk(path, data);
 
-    // Backups are raw copies taken by rotate_backups() before this fix
-    // existed, so they can still carry the old plaintext fields even after
-    // the line above. Strip just those two keys from each if present; leave
-    // everything else in the backup untouched.
+    // Backups are raw copies of the file, so one made from a file that still
+    // had plaintext token fields carries them too. Strip just those two keys
+    // from each if present; leave everything else in the backup untouched.
     for n in 1..=3u32 {
         let bpath = path.with_file_name(format!("spark-data.backup-{}.json", n));
         let Ok(b) = std::fs::read(&bpath) else { continue };

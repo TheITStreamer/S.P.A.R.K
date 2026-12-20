@@ -610,3 +610,16 @@ export function initPomodoro(saved, apiObj){
   pushOverlay();
   // Master-overlay membership is owned by Settings (settings.masterTools).
 }
+
+// ── Home widget ────────────────────────────────────────────────────────────────
+export function pomoHome(){
+  const active = run.phase !== 'idle';
+  return { on: cfg.enabled !== false, active, paused: !!run.paused, phase: run.phase,
+           label: PHASE_LABEL[run.phase] || '', time: active && run.phase !== 'await' ? mmss(remainMs()) : '' };
+}
+export function pomoHomeAction(a){
+  if(a === 'start') start();
+  else if(a === 'pause') pause();
+  else if(a === 'skip') skip();
+  else if(a === 'reset') reset();
+}

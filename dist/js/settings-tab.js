@@ -236,8 +236,8 @@ export async function initSettings(){
   wireProfileEvents();
   wireFontEvents();
   {
-    // Says what actually happened — up to date, a new version, or the real
-    // reason it could not ask. The old check reported none of those.
+    // Says what actually happened: up to date, a new version, or the real
+    // reason it could not ask.
     const cu = $('settCheckUpd'), msg = $('settUpdMsg');
     if(cu) cu.addEventListener('click', async ()=>{
       cu.disabled = true;

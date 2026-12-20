@@ -172,6 +172,7 @@ const HELP_CONTENT = {
       + '<li>Optionally set a start sound, an end sound, and an end message that appears on the overlay when the timer runs out.</li>'
       + '<li><strong>Save as Preset</strong> keeps the setup so you can add it again later with one click.</li>'
       + '<li><strong>Auto-resume</strong> remembers where the timer was and picks it back up when SPARK reopens.</li>'
+      + '<li><strong>Hide from overlay</strong> keeps a timer off stream while it keeps counting in SPARK. Untick it to show it again. The Timer widget on Home has a Hide/Show button that does the same.</li>'
       + '</ul>'
       + '<h3>Starting a Timer</h3>'
       + '<ul>'
@@ -343,7 +344,7 @@ const HELP_CONTENT = {
       + '</ul>'
       + '<h3>Motion</h3>'
       + '<p>Entry animation, its direction and speed, and fading old messages.</p>'
-      + '<p><strong>Message effects</strong> play based on what a message says: ALL CAPS shakes, ?! jolts and flashes, !!! shakes harder the more there are, lol and KEKW wobble, gg and lets go sparkle, o7 salutes, F fades in grey, ! pops, ? tilts, text in "quotes" goes italic, emoji-only messages show big, and very long messages arrive slower. Each has its own switch, plus All on and All off. When a message matches more than one, the one higher in the list wins.</p>'
+      + '<p><strong>Message effects</strong> play based on what a message says: ALL CAPS shakes, ?! jolts and flashes, !!! shakes harder the more there are, lol and KEKW wobble, gg and lets go sparkle, o7 salutes, F fades in grey, ! pops, ? tilts, text in "quotes" goes italic, emoji-only messages show big, and very long messages arrive slower. Each has its own switch, plus All on and All off. When a message matches more than one, they all play together, so POGGERS!!! gets big caps, sparkles and a shake. ALL CAPS with !!! becomes one stronger shake rather than two.</p>'
       + '<h3>Emotes &amp; Badges</h3>'
       + '<ul>'
       + '<li>7TV, BTTV and FFZ emotes load for your channel when Twitch connects. <strong>Reload emotes</strong> picks up ones you just added. If a service is down, the status line says which.</li>'
@@ -415,6 +416,7 @@ const HELP_CONTENT = {
       + '<li><strong>Trigger a SPARK tool</strong> makes the command drive another tab: spin the wheel, open or draw the giveaway, start a timer, move a counter or goal bar, roll the credits, control the pomodoro. If that tool is switched off in Settings the step is skipped and the rest of the command still runs.</li>'
       + '<li><strong>Wait</strong> pauses before the next action. It only affects that one run — another command, or the same one from someone else, carries on as normal.</li>'
       + '<li><strong>Show on overlay</strong> puts text and/or an image on screen for a few seconds. Its settings are split into <strong>What shows</strong>, <strong>Where</strong>, <strong>How it moves</strong> and <strong>Look</strong>. It shows on the <strong>Commands overlay URL</strong> in the box at the top of this tab, which needs its own browser source in your streaming software. It is not part of the Master Overlay. The image can come from a file, a URL, or the <strong>profile picture of whoever is @mentioned</strong>, which is what makes a shoutout command work. Placement is either a preset corner or exact X/Y coordinates in px or %. Text can reveal itself with a <strong>typewriter</strong>, word-by-word or letter-pop effect, and <strong>Padding</strong> controls how much space sits between the content and the border — set it to 0 for a border snug against the image. The "seconds on screen" hold starts after the reveal finishes, so it always means that long actually readable.</li>'
+      + '<li><strong>Shoutout card</strong> shows a card for whoever is named after the command (<code>!so @someone</code>), or the raider when a raid sets it off: their profile picture, name, your message, and the game they last streamed over that game\'s box art. On a raid it can also say how many came. Pick one of 14 styles (Pastel, Glass, Neon, Bold, Paper, Minimal, Arcade, Comic, Holo, Ticket, Polaroid, Banner, Cozy, Midnight), then change the accent, card and text colours, font, picture shape, size, corner roundness, how strong the game picture is, and glow under <strong>Look</strong>. Choose how it comes in and how it leaves, where it sits, and how long it stays. A preview under the settings redraws as you change things, and <strong>Test on overlay</strong> shows your own channel as if it raided with 24. It uses the Commands overlay, like Show on overlay. Home\'s Shoutout button runs your <code>!so</code>, so a card in <code>!so</code> shows from there too.</li>'
       + '<li><strong>Other names for it</strong> let the same command answer to several names, e.g. <code>!dc</code> and <code>!server</code>.</li>'
       + '<li>Under <strong>Who and when</strong>, <strong>Wait between uses</strong> limits the whole channel and <strong>Wait per viewer</strong> limits one person. You and your mods always skip both.</li>'
       + '<li>Under <strong>Triggers</strong>, attach a <strong>channel point reward</strong> so a redeem runs the same steps.</li>'
@@ -618,12 +620,14 @@ const HELP_CONTENT = {
       + '<ul>'
       + '<li>Edit your <strong>title</strong>, <strong>category</strong> and <strong>tags</strong>, then click <strong>Apply to Twitch</strong>. Nothing is sent until you do.</li>'
       + '<li>The category box searches Twitch as you type — pick from the results rather than typing the name exactly.</li>'
+      + '<li><strong>Your recent categories</strong> shows the last 8 categories you applied. One click picks one. <strong>Clear</strong> empties the list.</li>'
+      + '<li><strong>Tags follow the category</strong> (on by default): picking a category puts back the tags you last applied with it. Your title is not touched. Untick it to keep your tags when you change category.</li>'
       + '<li>Tags cannot contain spaces, so any you type are removed. Twitch allows 10 tags of 25 characters each.</li>'
       + '<li>A dot on the Apply button means you have unsaved changes. <strong>Revert</strong> puts everything back to what Twitch currently has.</li>'
       + '</ul>'
       + '<h3>Presets</h3>'
       + '<p>A preset stores the title, category and tags <em>together</em>. Set the three fields how you want them, name it and click <strong>Save current</strong>. Loading it later fills all three in at once — handy when you switch games mid-stream.</p>'
-      + '<p>Loading a preset does not send anything to Twitch. You still press <strong>Apply</strong>, so you get a chance to tweak the title first.</p>'
+      + '<p>Loading a preset does not send anything to Twitch. You still press <strong>Apply</strong>, so you get a chance to tweak the title first. Tick <strong>Send to Twitch as soon as I load a preset</strong> and the button becomes <strong>Load &amp; apply</strong>, which sends it straight away.</p>'
       + '<p>Saving under a name you have already used replaces that preset instead of adding a second one.</p>'
       + '<h3>Stream Marker</h3>'
       + '<p>Drops a bookmark at the current moment so you can jump straight to it when editing the VOD later. Only works while you are live.</p>'
@@ -784,11 +788,9 @@ async function initTab(id, fn){
 }
 
 // ── Update check ─────────────────────────────────────────────────────────────
-// The request itself lives in Rust (check_for_update). It used to be a browser
-// fetch() from inside the webview and never fired for anybody — the URL was
-// right, the comparison was right, the API answered correctly in a browser on
-// the same machine, and still no banner on two separate PCs. Every other remote
-// call in SPARK goes through Rust; now this one does too.
+// The request itself lives in Rust (check_for_update), like every other remote
+// call in SPARK: a fetch() from inside the webview to a third-party site does
+// not work reliably here.
 //
 // Rust returns either a result or a real error string, so nothing fails
 // silently any more.
@@ -1086,6 +1088,23 @@ async function boot(){
   // than as a rejected invoke().
   await listen('spark-send-error', ev=>{
     window.dispatchEvent(new CustomEvent('spark-send-error', {detail: ev.payload}));
+  });
+  // Sent when the data file has failed to save three times in a row (usually
+  // another program holding it open), and again once a save works. Rust keeps
+  // trying in the background with the newest data.
+  let saveWarned = false;
+  await listen('save-status', ev=>{
+    const p = ev.payload || {};
+    if(!p.ok){
+      saveWarned = true;
+      slog('save', 'write failing: ' + (p.error || ''));
+      showNoticeBanner('SPARK cannot save your changes right now (' + (p.error || 'unknown error') + '). It keeps trying every few seconds. If this stays, check that antivirus, OneDrive or a backup tool is not locking the SPARK data folder, and keep SPARK open until this message goes away.');
+    } else if(saveWarned){
+      saveWarned = false;
+      const b = document.getElementById('noticeBanner');
+      if(b) b.classList.remove('on');
+      toast('SPARK is saving again. Your changes are saved.', 'ok');
+    }
   });
   // Someone tried to launch a second copy of SPARK — it was blocked (a second
   // instance would take a different port and break every overlay URL).

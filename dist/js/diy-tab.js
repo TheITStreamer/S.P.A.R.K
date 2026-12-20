@@ -49,7 +49,11 @@ const EXTRAS_GUIDE =
    Big emotes       .emote.emote-big   (a message that is one emote)
                     .emote.emote-giant (gigantified with Bits)
    GIFs             .msg-gif   (the whole message also gets .has-gif)
-   Message effects  each is a class on .msg:
+   Message effects  each is a class on .msg. A message can have several.
+                    Each moving one has its own layer inside .msg-text:
+                    .fx-layer.fx-layer-laugh, .fx-layer-caps and so on.
+                    ALL CAPS with !!! gets .fx-caps-hard and one stronger
+                    shake (strength: --cs), with no separate !!! layer.
                     .fx-caps         ALL CAPS
                     .fx-interrobang  ends in a mix of ? and !
                     .fx-manybang     ends in !!! (shake strength: --fxs)
@@ -73,7 +77,7 @@ const EXTRAS_GUIDE =
 /* .emote.emote-giant { height: 8em; } */
 /* .msg-gif { max-height: 200px; border-radius: 0; } */
 /* .msg.fx-caps .msg-text { color: #ff5d73; } */
-/* .msg.fx-laugh .msg-text { animation: none; }    stops one effect moving */
+/* .msg.fx-laugh .fx-layer-laugh { animation: none; }    stops one effect moving */
 /* .fx-sparkles i { color: #5ce1ff; } */
 `;
 
@@ -788,7 +792,7 @@ function renderEditor(root) {
     + xCheck('thirdParty', '7TV, BTTV and FFZ emotes')
     + xCheck('bigEmotes', 'Big emote when a message is just one emote, giant when gigantified')
     + xCheck('gifs', 'Show GIFs people post in chat')
-    + '<div style="font-size:.78rem;color:var(--muted);margin:10px 0 4px">Message effects. If a message matches more than one, the higher one wins.</div>'
+    + '<div style="font-size:.78rem;color:var(--muted);margin:10px 0 4px">Message effects. If a message matches more than one, they all play together. ALL CAPS with !!! becomes one stronger shake.</div>'
     + '<div style="display:flex;gap:6px;margin-bottom:4px">'
     + '<button class="btn-sm" id="diyFxAllOn">All on</button><button class="btn-sm" id="diyFxAllOff">All off</button></div>'
     + FX_LIST.map((x) => '<label class="checkrow" style="margin:4px 0;font-size:.8rem"><input type="checkbox" data-fx="' + x.k + '"' + (fxs[x.k] ? ' checked' : '') + '> ' + esc(x.l) + '</label>').join('')

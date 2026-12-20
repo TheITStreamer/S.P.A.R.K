@@ -524,8 +524,7 @@ pub async fn twitch_update_redemption(app: tauri::AppHandle, reward_id: String, 
 
 // Follower status barely changes mid-stream; cache it so busy chat doesn't
 // hammer Helix with one API call per !command per user. The TTL and the cache
-// itself now live in lib.rs — this used to be a second, shorter-lived cache
-// sitting alongside a persistent one in the frontend, and the two disagreed.
+// itself live in lib.rs.
 use crate::FOLLOWER_TTL_SECS as FOLLOWER_CACHE_TTL_SECS;
 
 #[tauri::command]
@@ -2041,6 +2040,53 @@ pub async fn twitch_get_user_info(app: tauri::AppHandle, user_id: String) -> Res
     }).await.map_err(|e| e.to_string())?
 }
 
+// Another channel's last category and its box art, for the Shoutout card and
+// {targetgame}. Get Channel Information and Get Games work for any channel and
+// need no extra scope. game_name is "" when the channel never set one.
+#[tauri::command]
+pub async fn twitch_get_channel_card(app: tauri::AppHandle, user_id: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if user_id.trim().is_empty() { return Err("No channel given.".to_string()); }
+        let shared = app.state::<Shared>();
+        let (access, client_id) = ensure_token(&shared)?;
+        let c = crate::http();
+        let r = c.get("https://api.twitch.tv/helix/channels")
+            .query(&[("broadcaster_id", user_id.as_str())])
+            .header("Authorization", format!("Bearer {}", access))
+            .header("Client-Id", &client_id)
+            .send().map_err(|e| e.to_string())?;
+        let status = r.status();
+        let v: Value = r.json().unwrap_or(json!({}));
+        if !status.is_success() { return Err(helix_err(status, &v, "Could not read that channel")); }
+        let ch = v.get("data").and_then(|d| d.as_array()).and_then(|a| a.first()).cloned()
+            .unwrap_or(json!({}));
+        let game_id = ch.get("game_id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let game_name = ch.get("game_name").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let mut box_art = String::new();
+        if !game_id.is_empty() {
+            if let Ok(r) = c.get("https://api.twitch.tv/helix/games")
+                .query(&[("id", game_id.as_str())])
+                .header("Authorization", format!("Bearer {}", access))
+                .header("Client-Id", &client_id)
+                .send()
+            {
+                let g: Value = r.json().unwrap_or(json!({}));
+                if let Some(u) = g.get("data").and_then(|d| d.as_array()).and_then(|a| a.first())
+                    .and_then(|x| x.get("box_art_url")).and_then(|x| x.as_str())
+                {
+                    box_art = u.replace("{width}x{height}", "600x800");
+                }
+            }
+        }
+        Ok(json!({
+            "game_id":   game_id,
+            "game_name": game_name,
+            "title":     ch.get("title").cloned().unwrap_or(json!("")),
+            "box_art":   box_art,
+        }))
+    }).await.map_err(|e| e.to_string())?
+}
+
 // ── Broadcast tab ─────────────────────────────────────────────────────────────
 // Everything the Broadcast tab calls. Grouped here rather than scattered so the
 // scope list at the top of this file has one obvious place to point at.
@@ -2871,12 +2917,9 @@ pub async fn twitch_snooze_ad(app: tauri::AppHandle) -> Result<Value, String> {
 // ── Chat modes ────────────────────────────────────────────────────────────────
 // Emote-only, subscriber-only, follower-only and friends.
 //
-// !! FIELD NAMES NOT VERIFIED AGAINST LIVE DOCS !!
-// The scopes and endpoint below ARE verified (dev.twitch.tv scope table,
-// 2026-07-31), but the reference page truncated before the chat-settings
-// section, so the body field names come from prior knowledge. If a toggle comes
-// back with "Invalid parameter", that is what to check first. The failure mode
-// is a visible error, not silent data loss.
+// Field names match Twitch's Get/Update Chat Settings reference (emote_mode,
+// subscriber_mode, follower_mode, follower_mode_duration, slow_mode,
+// slow_mode_wait_time, unique_chat_mode). Scope: moderator:manage:chat_settings.
 
 #[tauri::command]
 pub async fn twitch_get_chat_settings(app: tauri::AppHandle) -> Result<Value, String> {

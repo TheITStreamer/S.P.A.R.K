@@ -80,6 +80,10 @@
   .a-none.in, .a-none.out{animation:none}
   .pop video{object-fit:contain;display:block}
 
+  /* Shoutout cards. The card itself is drawn by /js/socard-render.js; this
+     wrapper places it and runs its entry and exit animations. */
+  .socw{position:absolute}
+
   /* Text effects. Each reveals the text a piece at a time; the pieces are
      spans the script creates, so the effect is independent of the box's own
      entry animation above. */
@@ -96,6 +100,7 @@
 <body>
 <div id="stage"></div>
 
+<script src="/js/socard-render.js"></script>
 <script type="module">
 import { setTool, on, startPolling } from '/js/overlay-common.js';
 
@@ -259,6 +264,27 @@ function loadFont(name){
 
 on('popup', ev => { loadFont(ev.font); showPopup(ev); });
 on('popup_clear', () => { [...live].forEach(retire); });
+
+// Shoutout card: placed on one of the nine spots, enters with one animation
+// and leaves with another (each a pair of the a-* classes above).
+const ANIMS = ['pop','fade','slide','slidedown','slideleft','slideright','zoom','bounce','spin','flip','drop','none'];
+function showCard(ev){
+  if(!window.SparkSoCard) return;
+  const animIn  = ANIMS.includes(ev.animIn)  ? ev.animIn  : 'drop';
+  const animOut = ANIMS.includes(ev.animOut) ? ev.animOut : 'fade';
+  const el = document.createElement('div');
+  el.className = 'socw ' + (POS[ev.position] || 'p-mc') + ' a-' + animIn + ' in';
+  el.appendChild(window.SparkSoCard.build(ev));
+  stage.appendChild(el);
+  live.push(el);
+  while(live.length > MAX_ON_SCREEN) retire(live[0]);
+  setTimeout(() => {
+    el.classList.remove('a-' + animIn);
+    el.classList.add('a-' + animOut);
+    retire(el);
+  }, Math.max(1000, (ev.duration || 8) * 1000));
+}
+on('socard', ev => { showCard(ev); });
 
 setTool('commands');
 startPolling();

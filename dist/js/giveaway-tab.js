@@ -1106,3 +1106,20 @@ export async function initGiveaway(){
   if(store.twitch.connected) loadRewards();
   window.addEventListener('spark-twitch-status', e => { if(e.detail && e.detail.connected) loadRewards(); });
 }
+
+// ── Home widget ────────────────────────────────────────────────────────────────
+// Read and press from the Home tab. Same functions as the buttons here.
+export function giveawayHomeList(){ return giveaways.map(g => ({ id: g.id, name: g.name })); }
+export function giveawayHomeState(id){
+  const g = giveaways.find(x => x.id === id); if(!g) return null;
+  const w = (winnersById[g.id] || [])[0];
+  return { id: g.id, name: g.name, open: isOpen(g), people: g.entrants.length, entries: totalEntries(g), lastWinner: w ? w.name : '' };
+}
+// Returns the winner's name for a draw ('' when there was nobody to draw).
+export function giveawayHomeAction(id, act){
+  const g = giveaways.find(x => x.id === id); if(!g) return '';
+  if(act === 'open') setOpen(g, true);
+  else if(act === 'close') setOpen(g, false);
+  else if(act === 'draw') return draw(g) || '';
+  return '';
+}

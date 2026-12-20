@@ -1,8 +1,6 @@
 // ── Fonts ─────────────────────────────────────────────────────────────────────
-// One font list for the whole app. Before this, seven tabs each carried their
-// own hardcoded array and they had drifted apart — Goals offered 8 fonts,
-// Credits offered 36, and Timers and Check-ins were free-text boxes where a
-// typo silently fell back to the browser default.
+// One font list for the whole app: every tab offers the same fonts from the
+// same menu, so a name can never be mistyped.
 //
 // Two kinds of font live here:
 //   built-in — Google Fonts (plus Segoe UI, which Windows already has)
@@ -17,8 +15,7 @@ import { store } from './store.js';
 
 const { invoke } = window.__TAURI__.core;
 
-// Union of every list the tabs used to carry separately. Sorted, so a tab that
-// previously showed 8 fonts now shows the same menu as everywhere else.
+// The built-in fonts, sorted.
 export const BUILTIN_FONTS = [
   'Abril Fatface','Anton','Archivo Black','Baloo 2','Bangers','Barlow',
   'Bebas Neue','Caveat','Cinzel','Comfortaa','Comic Neue','Cormorant Garamond',

@@ -473,7 +473,7 @@ function motionSectionHtml(){
   <div class="row" style="gap:8px;align-items:center;margin-bottom:8px">
     <button class="btn-sm btn-ghost" id="lfFxAllOn">All on</button>
     <button class="btn-sm btn-ghost" id="lfFxAllOff">All off</button>
-    <span class="hint" style="margin:0">If a message matches more than one, the one higher in this list wins.</span>
+    <span class="hint" style="margin:0">If a message matches more than one, they all play together. ALL CAPS with !!! becomes one stronger shake.</span>
   </div>
   <div style="display:flex;flex-direction:column;gap:2px">${FX_LIST.map(x=>checkInput('lfFx_'+x.k, fxOn(x.k), esc(x.l))).join('')}</div>
   ${grid(2, field('Flash and sparkle colour', colorInput('lfFxColor', l.fx.flashColor)))}`;

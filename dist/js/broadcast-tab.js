@@ -18,7 +18,11 @@ import { uiAlert, uiConfirm, uiPrompt, undoToast, toast } from './ui.js';
 const { invoke } = window.__TAURI__.core;
 
 // store.broadcast = { presets:[{id,name,title,gameId,gameName,tags[]}],
-//                     pollTemplates:[], predTemplates:[], splitPct }
+//                     pollTemplates:[], predTemplates:[], splitPct,
+//                     recentCats:[{id,name,box_art}],   newest first, max 8
+//                     catTags:{ [gameId]: tags[] },     tags last applied with that category
+//                     tagsFollowCat:true,               picking a category loads its tags
+//                     presetSendNow:false }             Load on a preset also applies it
 let data = null;
 
 // Whatever is currently in the three fields. Kept separate from the saved
@@ -30,6 +34,9 @@ let searchTimer = null;
 let searchResults = [];
 let popular = [];          // most-watched categories on Twitch right now
 let popularAt = 0;
+const RECENT_MAX = 8;
+const catArt = {};         // box art seen this session, by category id
+let tagNoteTimer = null;
 
 function uid(){ return Math.random().toString(36).slice(2,10); }
 
@@ -112,6 +119,7 @@ function buildLeft(){
     <div id="bcCatCurrent"></div>
     <input type="text" id="bcCatSearch" placeholder="Search for a game or category…" autocomplete="off">
     <div id="bcCatResults" style="display:none"></div>
+    <div id="bcCatRecent"></div>
     <div id="bcCatPopular"></div>
 
     <label class="mt">Tags</label>
@@ -120,7 +128,10 @@ function buildLeft(){
       <button class="btn-sm" id="bcTagAdd">Add</button>
     </div>
     <div id="bcTagList" style="margin-top:8px"></div>
+    <div class="ok" id="bcTagNote" style="display:none;margin-top:4px"></div>
     <div class="hint">Up to 10 tags, 25 characters each. Spaces are removed — Twitch does not allow them inside a tag.</div>
+    <label class="checkrow mt"><input type="checkbox" id="bcTagsFollow"> Tags follow the category</label>
+    <div class="hint">SPARK remembers the tags you last applied with each category. Picking that category again puts those tags back. Your title is not touched.</div>
 
     <div class="row mt">
       <button class="btn-sm btn-gold" id="bcApply">Apply to Twitch</button>
@@ -131,7 +142,8 @@ function buildLeft(){
 
   <div class="card">
     <h2>Presets</h2>
-    <div class="hint" style="margin-bottom:8px">A preset stores the title, category and tags together. Loading one fills all three in at once — it does not send anything to Twitch until you press Apply.</div>
+    <div class="hint" style="margin-bottom:8px" id="bcPresetHint"></div>
+    <label class="checkrow" style="margin-bottom:8px"><input type="checkbox" id="bcPresetSendNow"> Send to Twitch as soon as I load a preset</label>
     <div id="bcPresetList"></div>
     <div class="row mt" style="gap:6px">
       <input type="text" id="bcPresetName" placeholder="Name this setup, e.g. Horror night" style="flex:1">
@@ -155,6 +167,7 @@ function buildLeft(){
   wireLeft();
   renderTags();
   renderPresets();
+  renderRecent();
 }
 
 // ── Tags ──────────────────────────────────────────────────────────────────────
@@ -199,17 +212,16 @@ function renderCatResults(){
   host.querySelectorAll('[data-cat]').forEach(row=>{
     row.addEventListener('click', ()=>{
       const g = searchResults[+row.dataset.cat]; if(!g) return;
-      cur.gameId = String(g.id||''); cur.gameName = String(g.name||'');
       searchResults = [];
       const s = $('bcCatSearch'); if(s) s.value = '';
-      renderCatResults(); renderPopular(); renderCurrentCat(); syncDirty();
+      renderCatResults(); renderPopular();
+      pickCategory(g);
     });
   });
 }
 
-// Sits ABOVE the search box and is deliberately loud. It used to be a faded
-// hint underneath, which read as placeholder text — easy to mistake for the
-// search having failed to keep what you picked.
+// Sits ABOVE the search box and is deliberately loud, so what you picked is
+// never mistaken for placeholder text.
 function renderCurrentCat(){
   const el = $('bcCatCurrent'); if(!el) return;
   if(cur.gameName){
@@ -226,6 +238,7 @@ function renderCurrentCat(){
 // Most-watched categories right now, as quick picks under the search box.
 // Hidden while a search is showing its own results.
 function renderPopular(){
+  renderRecent();
   const host = $('bcCatPopular'); if(!host) return;
   if(!popular.length || searchResults.length){ host.innerHTML = ''; return; }
   host.innerHTML = `<div class="bc-pop-label">Popular on Twitch right now</div>
@@ -237,8 +250,7 @@ function renderPopular(){
   host.querySelectorAll('[data-pop]').forEach(b=>{
     b.addEventListener('click', ()=>{
       const g = popular[+b.dataset.pop]; if(!g) return;
-      cur.gameId = String(g.id||''); cur.gameName = String(g.name||'');
-      renderCurrentCat(); syncDirty();
+      pickCategory(g);
     });
   });
 }
@@ -248,6 +260,7 @@ async function loadPopular(){
   if(Date.now() - popularAt < 10 * 60 * 1000 && popular.length) return;
   try{
     popular = await invoke('twitch_top_categories') || [];
+    noteArt(popular);
     popularAt = Date.now();
   }catch(e){ popular = []; }
   renderPopular();
@@ -261,15 +274,120 @@ function onCatType(){
   searchTimer = setTimeout(async ()=>{
     try{
       searchResults = await invoke('twitch_search_categories', { query: q }) || [];
+      noteArt(searchResults);
     }catch(e){ searchResults = []; }
     renderCatResults(); renderPopular();
   }, 300);
+}
+
+// ── Recent categories and tags that follow the category ──────────────────────
+
+function noteArt(list){
+  (list||[]).forEach(g => { if(g && g.id && g.box_art) catArt[String(g.id)] = g.box_art; });
+}
+
+// Every way of picking a category (search, popular, recent) comes through here,
+// so they all behave the same.
+function pickCategory(g){
+  if(!g) return;
+  const id = String(g.id||''), name = String(g.name||'');
+  if(!id) return;
+  if(g.box_art) catArt[id] = g.box_art;
+  const changed = id !== cur.gameId;
+  cur.gameId = id; cur.gameName = name;
+  let note = '';
+  if(changed && data.tagsFollowCat !== false){
+    const remembered = data.catTags && data.catTags[id];
+    // Only when something was remembered. A category never applied before
+    // leaves whatever tags are already in the box alone.
+    if(Array.isArray(remembered) && remembered.length){
+      cur.tags = remembered.slice(0, 10);
+      note = `Put back the tags you last used with ${name}.`;
+    }
+  }
+  renderCurrentCat(); renderTags(); syncDirty(); clearInfoWarn();
+  showTagNote(note);
+}
+
+function showTagNote(msg){
+  const el = $('bcTagNote'); if(!el) return;
+  clearTimeout(tagNoteTimer);
+  if(!msg){ el.style.display = 'none'; return; }
+  el.textContent = msg; el.style.display = 'block';
+  tagNoteTimer = setTimeout(()=>{ el.style.display = 'none'; }, 6000);
+}
+
+// Called after Twitch accepts an Apply. Remembers the category at the top of
+// the recent list and the tags that went out with it.
+function rememberApplied(){
+  const id = String(cur.gameId||''); if(!id) return;
+  if(!data.catTags || typeof data.catTags !== 'object' || Array.isArray(data.catTags)) data.catTags = {};
+  data.catTags[id] = cur.tags.slice();
+  const list = Array.isArray(data.recentCats) ? data.recentCats : [];
+  const prev = list.find(c => c && c.id === id);
+  const art = catArt[id] || (prev && prev.box_art) || '';
+  data.recentCats = [{ id, name: cur.gameName || (prev && prev.name) || '', box_art: art }]
+    .concat(list.filter(c => c && c.id !== id))
+    .slice(0, RECENT_MAX);
+  persist();
+  renderRecent();
+}
+
+// The category already on the channel counts as used, so the list is not
+// empty the first time. Added at the end, never pushed to the top.
+function seedFromChannel(){
+  const id = String(saved.gameId||''); if(!id) return;
+  let changed = false;
+  if(!Array.isArray(data.recentCats)) data.recentCats = [];
+  if(!data.recentCats.some(c => c && c.id === id) && data.recentCats.length < RECENT_MAX){
+    data.recentCats.push({ id, name: saved.gameName || '', box_art: catArt[id] || '' });
+    changed = true;
+  }
+  if(!data.catTags || typeof data.catTags !== 'object' || Array.isArray(data.catTags)) data.catTags = {};
+  if(!Array.isArray(data.catTags[id]) && saved.tags.length){
+    data.catTags[id] = saved.tags.slice();
+    changed = true;
+  }
+  if(changed){ persist(); renderRecent(); }
+}
+
+function renderRecent(){
+  const host = $('bcCatRecent'); if(!host) return;
+  const list = (data.recentCats || []).filter(c => c && c.id);
+  if(!list.length || searchResults.length){ host.innerHTML = ''; return; }
+  host.innerHTML = `<div class="bc-pop-label" style="display:flex;align-items:center;gap:8px">
+      <span style="flex:1">Your recent categories</span>
+      <button type="button" class="btn-sm btn-ghost" id="bcRecentClear" style="padding:0 8px;font-size:.7rem">Clear</button>
+    </div>
+    <div class="bc-pop">${list.map((g,i)=>{
+      const art = g.box_art || catArt[g.id] || '';
+      const n = (data.catTags && Array.isArray(data.catTags[g.id])) ? data.catTags[g.id].length : 0;
+      const tip = (g.name||'') + (n ? ` (${n} tag${n===1?'':'s'})` : '');
+      return `<button type="button" class="bc-pop-item" data-recent="${i}" title="${esc(tip)}">
+        ${art ? `<img src="${esc(art)}" alt="">` : ''}
+        <span>${esc(g.name||'')}</span>
+      </button>`;
+    }).join('')}</div>`;
+  host.querySelectorAll('[data-recent]').forEach(b=>{
+    b.addEventListener('click', ()=>{ pickCategory(list[+b.dataset.recent]); });
+  });
+  const clr = $('bcRecentClear');
+  if(clr) clr.addEventListener('click', async ()=>{
+    const okd = await uiConfirm('Clear your recent categories? The tags SPARK remembers for each category are kept.');
+    if(!okd) return;
+    data.recentCats = []; persist(); renderRecent();
+  });
 }
 
 // ── Presets ───────────────────────────────────────────────────────────────────
 
 function renderPresets(){
   const host = $('bcPresetList'); if(!host) return;
+  const sendNow = !!data.presetSendNow;
+  const hint = $('bcPresetHint');
+  if(hint) hint.textContent = sendNow
+    ? 'A preset stores the title, category and tags together. Load & apply fills all three in and sends them to Twitch straight away.'
+    : 'A preset stores the title, category and tags together. Loading one fills all three in at once — it does not send anything to Twitch until you press Apply.';
   const list = data.presets || [];
   if(!list.length){ host.innerHTML = '<div class="hint">No presets saved yet.</div>'; return; }
   host.innerHTML = list.map((p,i)=>`
@@ -278,12 +396,12 @@ function renderPresets(){
         <div style="font-weight:600">${esc(p.name||'Untitled')}</div>
         <div class="hint" style="margin:0">${esc(p.gameName||'no category')}${(p.tags&&p.tags.length)?' · '+p.tags.length+' tag'+(p.tags.length===1?'':'s'):''}</div>
       </div>
-      <button class="btn-sm btn-green" data-pload="${i}">Load</button>
+      <button class="btn-sm btn-green" data-pload="${i}">${sendNow ? 'Load &amp; apply' : 'Load'}</button>
       <button class="btn-sm btn-ghost" data-pdel="${i}">✕</button>
     </div>`).join('');
 
   host.querySelectorAll('[data-pload]').forEach(b=>{
-    b.addEventListener('click', ()=>{
+    b.addEventListener('click', async ()=>{
       const p = (data.presets||[])[+b.dataset.pload]; if(!p) return;
       cur = {
         title:    p.title || '',
@@ -292,7 +410,13 @@ function renderPresets(){
         tags:     Array.isArray(p.tags) ? p.tags.slice() : [],
       };
       fillFields();
-      flash(b, 'Loaded');
+      showTagNote('');
+      if(data.presetSendNow){
+        const ok = await applyInfo();
+        if(ok) flash(b, 'Applied');
+      } else {
+        flash(b, 'Loaded');
+      }
     });
   });
   host.querySelectorAll('[data-pdel]').forEach(b=>{
@@ -362,6 +486,7 @@ async function loadChannel(){
       gameName: info.game_name || '',
       tags:     Array.isArray(info.tags) ? info.tags.slice() : [],
     };
+    seedFromChannel();
     // Never stomp on edits in progress — a background refresh should not eat
     // a title someone is halfway through typing.
     if(!dirty() || (!cur.title && !cur.gameId && !cur.tags.length)){
@@ -376,10 +501,12 @@ async function loadChannel(){
   refreshStatus();
 }
 
+// Returns true when Twitch accepted the change, false otherwise (the reason is
+// shown in the warning box above the fields).
 async function applyInfo(){
   clearInfoWarn();
-  if(!store.twitch.connected){ showInfoWarn('Connect Twitch in Settings first.'); return; }
-  if(!(cur.title||'').trim()){ showInfoWarn('A stream title cannot be empty.'); return; }
+  if(!store.twitch.connected){ showInfoWarn('Connect Twitch in Settings first.'); return false; }
+  if(!(cur.title||'').trim()){ showInfoWarn('A stream title cannot be empty.'); return false; }
 
   const btn = $('bcApply');
   if(btn) btn.disabled = true;
@@ -399,10 +526,13 @@ async function applyInfo(){
     });
     saved = { ...cur, tags: cur.tags.slice() };
     syncDirty();
+    rememberApplied();
     const ok = $('bcInfoOk');
     if(ok){ ok.style.display='inline'; setTimeout(()=>{ ok.style.display='none'; }, 2000); }
+    return true;
   }catch(e){
     showInfoWarn(String(e));
+    return false;
   }finally{
     if(btn) btn.disabled = false;
   }
@@ -551,7 +681,7 @@ async function refreshSendAs(){
 
   const me  = store.twitch.login || 'you';
   const who = bot.login || 'bot';
-  // Default to the bot, matching what SPARK did before this existed.
+  // Defaults to the bot when one is connected.
   const cur = data.sendAs === 'broadcaster' ? 'broadcaster' : 'bot';
   data.sendAs = cur;
 
@@ -1419,6 +1549,17 @@ function wireLeft(){
   });
   const mk = $('bcMarker');  if(mk) mk.addEventListener('click', ()=>addMarker());
   const ps = $('bcPresetSave'); if(ps) ps.addEventListener('click', savePreset);
+
+  const tf = $('bcTagsFollow');
+  if(tf){
+    tf.checked = data.tagsFollowCat !== false;
+    tf.addEventListener('change', ()=>{ data.tagsFollowCat = tf.checked; persist(); });
+  }
+  const sn = $('bcPresetSendNow');
+  if(sn){
+    sn.checked = !!data.presetSendNow;
+    sn.addEventListener('change', ()=>{ data.presetSendNow = sn.checked; persist(); renderPresets(); });
+  }
 }
 
 export async function initBroadcast(){
@@ -1427,6 +1568,10 @@ export async function initBroadcast(){
   if(!Array.isArray(data.pollTemplates)) data.pollTemplates = [];
   if(!Array.isArray(data.predTemplates)) data.predTemplates = [];
   if(typeof data.splitPct !== 'number')  data.splitPct = 60;
+  if(!Array.isArray(data.recentCats))    data.recentCats = [];
+  if(!data.catTags || typeof data.catTags !== 'object' || Array.isArray(data.catTags)) data.catTags = {};
+  if(typeof data.tagsFollowCat !== 'boolean') data.tagsFollowCat = true;
+  if(typeof data.presetSendNow !== 'boolean') data.presetSendNow = false;
   store.broadcast = data;
 
   buildLeft();
@@ -1470,3 +1615,7 @@ export async function initBroadcast(){
   clearInterval(statusTick);
   statusTick = setInterval(()=>{ refreshStatus().catch(()=>{}); }, 30000);
 }
+
+// ── Home widget ────────────────────────────────────────────────────────────────
+export function pollsHome(){ return { poll: activePoll, pred: activePred }; }
+export function pollsHomeRefresh(){ return refreshActive(); }

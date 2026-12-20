@@ -1,9 +1,8 @@
 // ── Re-auth check ─────────────────────────────────────────────────────────────
 // A Twitch token only ever carries the scopes it was granted at the time it was
 // created, and the refresh grant NEVER widens them. So when a SPARK release
-// adds a scope, an existing connection silently keeps working for everything
-// except the new feature — which is exactly what happened with ad breaks in
-// 0.8.3: no error, no prompt, the buttons just did nothing.
+// adds a scope, an existing connection keeps working for everything except
+// the new feature, with no error of its own.
 //
 // This compares what the saved token actually has against what this build asks
 // for and puts a popup in front of the user when they differ. The required list

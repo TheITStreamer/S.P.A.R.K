@@ -9,6 +9,7 @@ import { store } from './store.js';
 import { selectTab } from './tab-chrome.js';
 import { esc } from './utils.js';
 import { toast } from './ui.js';
+import { reconnectPear } from './songrequest-tab.js';
 
 const { invoke } = window.__TAURI__.core;
 const $ = id => document.getElementById(id);
@@ -52,8 +53,11 @@ function paint(){
   setPill('hsPearDot', 'hsPearText', pk === 'on' ? 'on' : (pk === 'err' && pearSeen) ? 'err' : pk === 'wait' ? 'wait' : '', 'Pear',
     state.pear.msg || 'Pear Desktop is not connected. Only needed for song requests.');
   // Overlays
-  setPill('hsOverlayDot', 'hsOverlayText', state.overlays > 0 ? 'on' : '', 'Overlays: ' + state.overlays,
-    state.overlays > 0
+  const busy = Date.now() - refusedAt < 60 * 1000;
+  setPill('hsOverlayDot', 'hsOverlayText', busy ? 'err' : state.overlays > 0 ? 'on' : '', 'Overlays: ' + state.overlays,
+    busy
+      ? 'Too many overlay connections at once. A browser source in OBS may be stuck reloading: refresh your SPARK browser sources in OBS.'
+      : state.overlays > 0
       ? state.overlays + ' SPARK overlay' + (state.overlays === 1 ? ' is' : 's are') + ' open in OBS right now.'
       : 'No SPARK overlays are open in OBS right now.');
   renderSetup();
@@ -66,8 +70,25 @@ async function refreshBot(){
   }catch(e){}
 }
 
+// Rust turns overlay connections away once too many are open at once. When
+// that count goes up, the Overlays pill turns red for a minute and a warning
+// shows (at most once every 5 minutes).
+let refusedSeen = null;
+let refusedAt = 0;
+let refusedWarnAt = 0;
 async function refreshOverlays(){
   try{ state.overlays = Number(await invoke('overlay_client_count')) || 0; }catch(e){}
+  try{
+    const n = Number(await invoke('overlay_refused_count')) || 0;
+    if(refusedSeen !== null && n > refusedSeen){
+      refusedAt = Date.now();
+      if(refusedAt - refusedWarnAt > 5 * 60 * 1000){
+        refusedWarnAt = refusedAt;
+        toast('Too many SPARK overlay connections are open at once, so some had to wait. A browser source in OBS may be stuck reloading.\nIn OBS, right-click your SPARK browser sources and choose Refresh, and remove any duplicates.', 'warn', 15000);
+      }
+    }
+    refusedSeen = n;
+  }catch(e){}
 }
 
 // ── Setup checklist ───────────────────────────────────────────────────────────
@@ -255,7 +276,18 @@ export function initHealth(){
   $('hsTwitch')?.addEventListener('click', () => selectTab('settings'));
   $('hsChat')?.addEventListener('click', () => selectTab('settings'));
   $('hsBot')?.addEventListener('click', () => selectTab('settings'));
-  $('hsPear')?.addEventListener('click', () => selectTab('songrequest'));
+  // Connected: opens Song Request. Not connected: tries to reconnect.
+  let pearBusy = false;
+  $('hsPear')?.addEventListener('click', async () => {
+    if(state.pear.kind === 'on'){ selectTab('songrequest'); return; }
+    if(pearBusy) return;
+    pearBusy = true;
+    toast('Trying to reconnect to Pear Desktop…');
+    let ok = false;
+    try{ ok = await reconnectPear(); }catch(e){ ok = false; }
+    pearBusy = false;
+    toast(ok ? 'Reconnected to Pear Desktop.' : 'Still cannot reach Pear Desktop. Check it is open and its API Server plugin is on (Auth: None).', ok ? 'ok' : 'warn');
+  });
   $('hsOverlays')?.addEventListener('click', openSetup);
   $('hsSetup')?.addEventListener('click', openSetup);
   $('hsSimulate')?.addEventListener('click', e => openSim(e.currentTarget));

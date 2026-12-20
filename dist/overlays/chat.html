@@ -67,16 +67,20 @@ html,body{width:100%;height:100%;background:transparent;overflow:hidden}
 /* A zero-width emote is drawn on top of the emote before it. */
 .emote-stack{display:inline-grid;vertical-align:middle}
 .emote-stack>img{grid-area:1/1;justify-self:center;align-self:center}
-.chat-text.caps{display:inline-block;font-size:1.25em;font-weight:900;animation:capsShake .3s linear infinite}
+.chat-text.caps{display:inline-block;font-size:1.25em;font-weight:900}
 
-/* Message effects. Each plays on the message text once the box has arrived (--fxd). */
-.chat-text[class*="fx-"]{display:inline-block}
-.chat-text.fx-bang{animation:fxPop .45s cubic-bezier(.3,1.6,.5,1) var(--fxd,.45s) 1 both}
-.chat-text.fx-question{transform-origin:50% 90%;animation:fxTilt 1.6s ease-in-out var(--fxd,.45s) 1 both}
-.chat-text.fx-interrobang{animation:fxJolt .55s ease-out var(--fxd,.45s) 2 both}
-.chat-text.fx-manybang{animation:fxShake .12s linear var(--fxd,.45s) var(--fxn,12) both}
-.chat-text.fx-laugh{transform-origin:50% 100%;animation:fxLaugh .5s ease-in-out var(--fxd,.45s) 4 both}
-.chat-text.fx-o7{animation:fxSalute .6s cubic-bezier(.2,1.4,.5,1) var(--fxd,.45s) 1 both}
+/* Message effects. Each moving effect has its own layer (.fxl) inside the
+   message text, so several can play at once. Each plays once the box has
+   arrived (--fxd), except the ALL CAPS shake, which never stops. */
+.chat-text[class*="fx-"],.chat-text.caps{display:inline-block}
+.fxl{display:inline-block}
+.fxl-caps{animation:capsShake .3s linear infinite}
+.fxl-bang{animation:fxPop .45s cubic-bezier(.3,1.6,.5,1) var(--fxd,.45s) 1 both}
+.fxl-question{transform-origin:50% 90%;animation:fxTilt 1.6s ease-in-out var(--fxd,.45s) 1 both}
+.fxl-interrobang{animation:fxJolt .55s ease-out var(--fxd,.45s) 2 both}
+.fxl-manybang{animation:fxShake .12s linear var(--fxd,.45s) var(--fxn,12) both}
+.fxl-laugh{transform-origin:50% 100%;animation:fxLaugh .5s ease-in-out var(--fxd,.45s) 4 both}
+.fxl-o7{animation:fxSalute .6s cubic-bezier(.2,1.4,.5,1) var(--fxd,.45s) 1 both}
 .chat-quote{font-style:italic}
 .chat-text.fx-emoji{font-size:calc(var(--bigsize,56px) * .75);line-height:1.1}
 .chat-msg.fx-f{filter:grayscale(1);opacity:.8}
@@ -97,7 +101,7 @@ html,body{width:100%;height:100%;background:transparent;overflow:hidden}
 @keyframes flickFromRight{0%{transform:translateX(70px) rotate(14deg) scale(.85);opacity:0}60%{transform:translateX(-6px) rotate(-3deg) scale(1.02);opacity:1}100%{transform:none;opacity:1}}
 @keyframes bounceIn{0%{transform:scale(.3);opacity:0}55%{transform:scale(1.12)}75%{transform:scale(.94)}100%{transform:scale(1);opacity:1}}
 @keyframes kawaiiIn{0%{transform:scale(0) rotate(-10deg);opacity:0}55%{transform:scale(1.12) rotate(5deg)}78%{transform:scale(.94) rotate(-3deg)}100%{transform:scale(1) rotate(0);opacity:1}}
-@keyframes capsShake{0%{transform:translate(0,0)}25%{transform:translate(1px,-1px) rotate(-.6deg)}50%{transform:translate(-1px,1px)}75%{transform:translate(1px,1px) rotate(.6deg)}100%{transform:translate(0,0)}}
+@keyframes capsShake{0%{transform:translate(0,0)}25%{transform:translate(var(--cs,1px),calc(var(--cs,1px) * -1)) rotate(-.6deg)}50%{transform:translate(calc(var(--cs,1px) * -1),var(--cs,1px))}75%{transform:translate(var(--cs,1px),var(--cs,1px)) rotate(.6deg)}100%{transform:translate(0,0)}}
 @keyframes fxPop{0%{transform:scale(1)}40%{transform:scale(1.18)}100%{transform:scale(1)}}
 @keyframes fxTilt{0%,100%{transform:rotate(0)}20%{transform:rotate(-7deg)}45%{transform:rotate(6deg)}70%{transform:rotate(-3deg)}}
 @keyframes fxJolt{0%{transform:translate(0,0) scale(1);text-shadow:none}15%{transform:translate(-4px,-2px) scale(1.12);text-shadow:0 0 14px var(--flash,#ffd23f),0 0 2px var(--flash,#ffd23f)}35%{transform:translate(4px,1px) scale(1.05)}55%{transform:translate(-2px,0) scale(1)}100%{transform:none;text-shadow:none}}
@@ -404,8 +408,7 @@ function renderMessage(ev){
   const dur = Math.min(2, Math.max(.1, Number(l.animDur)||.45));
   const fx = FX.pickEffects(body.plain != null ? body.plain : Array.from(ev.message||'').slice(skip).join(''), body, effectSwitches());
   const textClasses = ['chat-text'];
-  if(fx.motion==='caps') textClasses.push('caps');
-  else if(fx.motion) textClasses.push('fx-'+fx.motion);
+  fx.motions.forEach(m => textClasses.push(m==='caps' ? 'caps' : 'fx-'+m));
   if(fx.quote){ textClasses.push('fx-quote'); body.html = FX.italicizeQuotes(body.html, 'chat-quote'); }
   if(fx.emoji) textClasses.push('fx-emoji');
   const textCss = [
@@ -416,11 +419,11 @@ function renderMessage(ev){
     `--flash:${safeColor((l.fx||{}).flashColor,'#ffd23f')}`,
     fx.bangs ? FX.bangVars(fx.bangs) : '',
   ].filter(Boolean).join(';');
-  inner += `<span class="${textClasses.join(' ')}" style="${textCss}">${body.html}</span>`;
-  if(fx.motion==='hype') inner += FX.sparklesHtml();
+  inner += `<span class="${textClasses.join(' ')}" style="${textCss}">${FX.layerWrap(body.html, fx, 'fxl')}</span>`;
+  if(fx.motions.includes('hype')) inner += FX.sparklesHtml();
   card.innerHTML = inner;
   if(fx.emoji) card.classList.add('big-only');
-  if(fx.motion==='hype') card.style.setProperty('--spark', safeColor((l.fx||{}).flashColor,'#ffd23f'));
+  if(fx.motions.includes('hype')) card.style.setProperty('--spark', safeColor((l.fx||{}).flashColor,'#ffd23f'));
   // Tagged so a message a moderator deletes, or every message from someone
   // timed out or banned, can be taken back off the screen.
   if(ev.msg_id)  card.dataset.mid = ev.msg_id;

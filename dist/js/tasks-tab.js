@@ -545,3 +545,18 @@ export async function initTasks(){
   initStage();
   renderTaskList();
 }
+
+// ── Home widget ────────────────────────────────────────────────────────────────
+// Your own tasks only (not viewers'), the same list as the top of this tab.
+export function tasksHomeState(){
+  return tasks.filter(t => t.isHost).map(t => ({ id: t.id, num: t.num, text: t.text, done: !!t.done }));
+}
+export function taskHomeToggle(id){
+  const t = tasks.find(x => x.id === id); if(t) setDone(t, !t.done);
+}
+export function taskHomeAdd(text){
+  const v = String(text || '').trim(); if(!v) return false;
+  tasks.push({ id: uid(), num: 0, username: 'host', userId: 'host', display: hostLabel(), text: v, done: false, doneAt: null, isHost: true });
+  renumber(); renderTaskList(); persist();
+  return true;
+}

@@ -786,3 +786,25 @@ export async function initDates(){
     renderEvents(); render();
   }, 60000);
 }
+
+// ── Home widget ────────────────────────────────────────────────────────────────
+// Saved dates and countdowns coming up in the next `days` days, soonest first.
+export function datesHome(days){
+  const out = [];
+  entries.forEach(e => {
+    const t = typeById(e.type);
+    if(!t || t.enabled === false) return;
+    const n = nextOccurrence(e.m, e.d);
+    if(n.days > days) return;
+    out.push({ days: n.days, today: n.days === 0, text: (e.display || e.login) + ' · ' + t.name, when: inDays(n.days) });
+  });
+  events.forEach(ev => {
+    if(eventPast(ev)) return;
+    const t = eventTarget(ev); if(!t) return;
+    const n = today();
+    const d = dayIndex(t.getFullYear(), t.getMonth() + 1, t.getDate()) - dayIndex(n.y, n.m, n.d);
+    if(d > days) return;
+    out.push({ days: d, today: d === 0, text: ev.name, when: eventWhen(ev) });
+  });
+  return out.sort((a, b) => a.days - b.days);
+}

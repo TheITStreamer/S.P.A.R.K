@@ -67,7 +67,7 @@ function persist(){
       font:t.font, color:t.color,
       startSound:t.startSound, endSound:t.endSound,
       endMessage:t.endMessage, rewardId:t.rewardId, anyRedeem:t.anyRedeem,
-      autoResume:t.autoResume||false, hideWhenIdle:t.hideWhenIdle||false,
+      autoResume:t.autoResume||false, hideWhenIdle:t.hideWhenIdle||false, hidden:t.hidden||false,
       auto:t.auto||false, autoText:t.autoText||'',
       nameTemplate:t.nameTemplate||'', autoRemove:t.autoRemove||false,
       cfgId:t.cfgId||'', cfgTitle:t.cfgTitle||'', cfgColor:t.cfgColor||'',
@@ -91,6 +91,7 @@ function pushOverlay(){
   // taken before the hidden ones are dropped.
   const active = timers
     .map((t,i)=>({ t, i }))
+    .filter(({t}) => !t.hidden)
     .filter(({t}) => !(t.hideWhenIdle && !t._running
                        && !(t._doneAt && now - t._doneAt < 12000)))
     .map(({t,i})=>({
@@ -928,6 +929,9 @@ function renderTimerCard(t){
     <label class="checkrow" style="font-size:.78rem">
       <input type="checkbox" data-act="hideidle" ${t.hideWhenIdle?'checked':''}> Only show on overlay while running
     </label>
+    <label class="checkrow" style="font-size:.78rem">
+      <input type="checkbox" data-act="hidden" ${t.hidden?'checked':''}> Hide from overlay
+    </label>
     <div class="row" style="margin-top:4px">
       <input type="text" data-act="cats" value="${esc(t.categories||'')}" placeholder="Only in categories (optional)" title="Comma separated. In other categories, redeems and chat commands cannot start this timer." style="font-size:.78rem;padding:5px 8px">
     </div>`;
@@ -944,6 +948,8 @@ function renderTimerCard(t){
   if(arCb) arCb.addEventListener('change',()=>{ t.autoResume=arCb.checked; persist(); });
   const hiCb=card.querySelector('[data-act="hideidle"]');
   if(hiCb) hiCb.addEventListener('change',()=>{ t.hideWhenIdle=hiCb.checked; pushOverlay(); persist(); });
+  const hdCb=card.querySelector('[data-act="hidden"]');
+  if(hdCb) hdCb.addEventListener('change',()=>{ t.hidden=hdCb.checked; pushOverlay(); persist(); });
   const catIn=card.querySelector('[data-act="cats"]');
   if(catIn) catIn.addEventListener('change',()=>{ t.categories=catIn.value.trim(); persist(); });
   renderRightPreview();
@@ -1036,4 +1042,21 @@ export async function initTimers(){
   window.addEventListener('spark-twitch-status', e=>{ if(e.detail?.connected) loadTimerRewards(); });
   // Periodic save every 30s while any timer is running
   setInterval(()=>{ if(timers.some(t=>t._running)) persist(); }, 30000);
+}
+
+// ── Home widget ────────────────────────────────────────────────────────────────
+// Start here is a manual start, like the Play button, so the category rule
+// (which only stops redeems, chat and Commands) does not apply.
+export function timersHomeList(){ return timers.map(t => ({ id: t.id, name: displayName(t) || 'Timer' })); }
+export function timerHomeState(id){
+  const t = timers.find(x => x.id === id); if(!t) return null;
+  return { id: t.id, name: displayName(t) || 'Timer', time: fmtTime(t._remaining), running: !!t._running,
+           hidden: !!t.hidden, done: !t._running && t.mode === 'down' && t._remaining === 0 };
+}
+export function timerHomeAction(id, act){
+  const t = timers.find(x => x.id === id); if(!t) return;
+  if(act === 'start') startTimer(t);
+  else if(act === 'pause') pauseTimer(t);
+  else if(act === 'reset') resetTimer(t);
+  else if(act === 'hide'){ t.hidden = !t.hidden; renderTimerCard(t); pushOverlay(); persist(); }
 }

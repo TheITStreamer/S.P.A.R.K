@@ -21,6 +21,7 @@ import { fontOptionsHtml } from './fonts.js';
 import { uiAlert, uiConfirm, uiPrompt, undoToast, toast } from './ui.js';
 import { openCreateReward, rewardLabel } from './rewards.js';
 import { foldHtml, wireFolds } from './kit.js';
+import './socard-render.js';   // window.SparkSoCard: the Shoutout card look, shared with the overlay
 
 const { invoke } = window.__TAURI__.core;
 const dialog = window.__TAURI__.dialog;
@@ -51,6 +52,7 @@ const ACTION_TYPES = [
   { v:'audio',    l:'Play a sound' },
   { v:'tool',     l:'Trigger a SPARK tool' },
   { v:'popup',    l:'Show on overlay' },
+  { v:'socard',   l:'Shoutout card' },
   { v:'keypress', l:'Press a key' },
   { v:'wait',     l:'Wait' },
 ];
@@ -119,6 +121,7 @@ const VAR_GROUPS = [
     { k:'{targetfollowage}', d:'How long they have followed you',                 ex:'2 years, 3 months' },
     { k:'{targetaccountage}',d:'How long they have been on Twitch',               ex:'6 years' },
     { k:'{targetavatar}',    d:'The web address of their profile picture. Use it for an overlay image, not in chat', ex:'https://.../dave.png' },
+    { k:'{targetgame}',      d:'The category they last streamed. Empty if they never set one', ex:'Timberborn' },
   ]},
   { g:'Your stream', vars:[
     { k:'{channel}',        d:'Your channel name',                                ex:'davethestreamer' },
@@ -193,6 +196,7 @@ let chatLines  = 0;      // messages seen since boot, for the "min chat lines" g
 // a view preference, so it lives here rather than in the saved data.
 const collapsed = new Set();
 let lastEditorCmd = null;   // so "collapse everything" only fires on open
+let socEditCmd = null;      // the command open in the editor, for its Shoutout card steps
 
 function uid(){ return Math.random().toString(36).slice(2,10); }
 
@@ -314,7 +318,20 @@ function buildAction(type){
     color:'#ffffff', bg:'#1a1230', border:'#ffc83d',
     glow:false, shadow:true,
   };
+  if(type === 'socard')   return defaultSocard();
   return { type:'chat', text:'' };
+}
+
+// A Shoutout card step. Colours and font left empty use the style's own.
+function defaultSocard(){
+  return {
+    type:'socard', style:'pastel',
+    message:'Go check out this awesome human, {targetusername}!',
+    showGame:true, gameLabel:'Last seen streaming',
+    showRaid:true, raidText:'Raiding with {raiders}',
+    acc:'', card:'', ink:'', font:'', radius:null, avatarShape:'', artOpacity:60, glow:false, scale:100,
+    position:'middle-center', animIn:'drop', animOut:'fade', duration:8,
+  };
 }
 
 // ── Starter pack ─────────────────────────────────────────────────────────────
@@ -361,8 +378,6 @@ function starterShoutout(){
   c.cooldown = 0;
   // {targetusername}, {accountage} and the popup's avatar all follow the name the
   // viewer typed, so "!so CoolViewer42" needs no special syntax here.
-  // Note there is no way to read someone else's category: Twitch only gives
-  // SPARK yours, so the line uses account age instead.
   c.actions = [
     Object.assign(newAction('chat'), {
       label: 'Shout them out in chat',
@@ -792,6 +807,18 @@ async function lookupUser(login){
 
 // First @mention in the args, else the first word, else the sender. This is
 // what makes "!so @someone" and "!so someone" both work.
+// Another channel's last category and box art, cached for 10 minutes so a
+// burst of shoutouts makes one request per channel.
+const cardCache = new Map();
+async function channelCard(userId){
+  const hit = cardCache.get(userId);
+  if(hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.data;
+  let data = null;
+  try{ data = await invoke('twitch_get_channel_card', { userId }); }catch(e){ data = null; }
+  cardCache.set(userId, { at: Date.now(), data });
+  return data;
+}
+
 export function mentionedLogin(ctx){
   const args = String(ctx.args || '');
   const at = args.match(/@([A-Za-z0-9_]+)/);
@@ -942,6 +969,13 @@ async function resolveVars(text, ctx){
     out = out.replace(/\{(?:targetavatar|avatar)(:[^}]+)?\}/gi, u ? (u.profile_image_url || '') : '');
   }
 
+  if(/\{targetgame(:[^}]+)?\}/i.test(out)){
+    const m = out.match(/\{targetgame:([^}]+)\}/i);
+    const u = await subjectFor(m ? m[1] : null);
+    const card = u && u.id ? await channelCard(u.id) : null;
+    out = out.replace(/\{targetgame(:[^}]+)?\}/gi, (card && card.game_name) || '');
+  }
+
   // {display} resolves to the same value as {targetusername}. Only
   // {targetusername} is advertised.
   if(/\{(targetusername|display)(:[^}]+)?\}/i.test(out)){
@@ -1034,6 +1068,46 @@ async function runPopup(cmd, a, i, ctx){
   }});
 }
 
+// Shoutout card: the person named (or the raider), their picture, their last
+// category and its box art, drawn on the Commands overlay. sample: preview data
+// to use instead of looking anyone up.
+async function socardEvent(a, ctx, sample){
+  let name = '', avatar = '', game = '', art = '';
+  if(sample){
+    ({ name, avatar, game, art } = sample);
+  } else {
+    const who = mentionedLogin(ctx);
+    const u = who ? await lookupUser(who) : null;
+    name = (u && (u.display_name || u.login)) || who || '';
+    avatar = (u && u.profile_image_url) || '';
+    if(a.showGame !== false && u && u.id){
+      const card = await channelCard(u.id);
+      game = (card && card.game_name) || '';
+      art = (card && card.box_art) || '';
+    }
+  }
+  const message = a.message ? await resolveVars(a.message, ctx) : '';
+  const badge = (a.showRaid !== false && ctx.kind === 'raid' && a.raidText) ? await resolveVars(a.raidText, ctx) : '';
+  return {
+    type:'socard', style: a.style || 'pastel',
+    name, avatar, message, badge,
+    game: a.showGame !== false ? game : '', art,
+    gameLabel: a.gameLabel == null ? 'Last seen streaming' : a.gameLabel,
+    acc: a.acc || '', card: a.card || '', ink: a.ink || '', font: a.font || '',
+    radius: a.radius, avatarShape: a.avatarShape || '',
+    artOpacity: (a.artOpacity == null ? 60 : a.artOpacity) / 100,
+    glow: !!a.glow, scale: (a.scale || 100) / 100,
+    position: a.position || 'middle-center',
+    animIn: a.animIn || 'drop', animOut: a.animOut || 'fade',
+    duration: a.duration || 8,
+  };
+}
+async function runSocard(a, ctx){
+  const ev = await socardEvent(a, ctx);
+  if(!ev.name) return;
+  await invoke('commands_overlay_event', { event: ev });
+}
+
 // The wait is per RUN, not global. Each trigger of each command gets its own
 // call into here, so one command sitting in a 5-second wait never holds up
 // another command — or another viewer running the same one.
@@ -1110,6 +1184,9 @@ async function runSteps(cmd, ctx, media){
         if(a.combo) invoke('send_keypress', { combo: a.combo }).catch(()=>{});
       } else if(a.type === 'tool'){
         runToolAction(a, ctx);
+      } else if(a.type === 'socard'){
+        await runSocard(a, ctx);
+        media.until = Math.max(media.until, Date.now() + (Number(a.duration) || 8) * 1000 + 800);
       } else if(a.type === 'popup'){
         await runPopup(cmd, a, i, ctx);
         // On screen for its duration, plus a moment for it to animate away.
@@ -1170,6 +1247,22 @@ export async function runCommandAsBroadcaster(text){
   const parts = msg.split(/\s+/);
   const cmd = matchCommand(parts[0]);
   if(!cmd) throw new Error('There is no ' + parts[0] + ' command switched on in the Commands tab.');
+  await runAsBroadcaster(cmd, parts.slice(1).join(' '));
+}
+
+// Home's command buttons pick a command by id, so it works even for a command
+// with no chat name (redeem-only).
+export function commandsHomeList(){
+  return commands.map(c => ({ id: c.id, name: c.name || c.about || 'Untitled command', enabled: c.enabled !== false }));
+}
+export async function runCommandByIdAsBroadcaster(id){
+  const cmd = commands.find(c => c.id === id);
+  if(!cmd) throw new Error('That command no longer exists.');
+  if(cmd.enabled === false) throw new Error((cmd.name || 'That command') + ' is switched off in the Commands tab.');
+  await runAsBroadcaster(cmd, '');
+}
+
+async function runAsBroadcaster(cmd, args){
   const login = store.twitch.login || '';
   // toolEnabled, not toolBlocked: toolBlocked would also post the "tool is off"
   // reply in chat, which is for viewers, not for a button the streamer pressed.
@@ -1180,7 +1273,7 @@ export async function runCommandAsBroadcaster(text){
   persist();
   await runActions(cmd, {
     user: login, login, userId: store.twitch.userId || '',
-    args: parts.slice(1).join(' '),
+    args,
     isMod: true, isSub: false, isVip: false, isBroadcaster: true,
     cmd, userCount,
   });
@@ -1389,6 +1482,7 @@ window.addEventListener('spark-goal', async e => {
       login:  name,
       args:   name,          // makes {targetusername}/{avatar}/{followage} follow them
       amount: d.amount || 0,
+      kind:   matchKind,
       cmd,
       userCount: 0,
     });
@@ -1786,7 +1880,7 @@ function renderList(){
     const rows = commands.map((c,i)=>({c,i})).filter(({c}) => !q || (c.name||'').toLowerCase().includes(q));
     host.innerHTML = rows.length
       ? rows.map(({c,i}) => {
-          const KIND_LABEL = { audio:'sound', announce:'announcement', chat:'chat', tool:'tool', popup:'overlay', keypress:'keypress' };
+          const KIND_LABEL = { audio:'sound', announce:'announcement', chat:'chat', tool:'tool', popup:'overlay', keypress:'keypress', socard:'shoutout card', wait:'wait' };
           const kinds = (c.actions||[]).map(a => KIND_LABEL[a.type] || a.type);
           const uniq = [...new Set(kinds)];
           const perm = PERMS.find(p => p.v === c.permission);
@@ -1930,6 +2024,10 @@ function actionSummary(a){
     if(mode === 'avatar') bits.push('+ @mention avatar');
     return bits.join(' ') || 'nothing set';
   }
+  if(a.type === 'socard'){
+    const st = window.SparkSoCard ? window.SparkSoCard.styleOf(a.style).name : a.style;
+    return st + ' card' + (a.message ? ' · ' + clip(a.message, 40) : '');
+  }
   if(a.type === 'announce') return clip(a.text) || 'empty';
   return clip(a.text) || 'empty';
 }
@@ -1943,6 +2041,7 @@ const ACTION_ICONS = {
   popup:    '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5L5 20"/>',
   keypress: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
   wait:     '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/>',
+  socard:   '<rect x="4" y="7" width="16" height="14" rx="2"/><circle cx="12" cy="7" r="4"/><path d="M8 17h8"/>',
 };
 function actionIcon(type){
   return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ACTION_ICONS[type] || ACTION_ICONS.chat}</svg>`;
@@ -2119,6 +2218,9 @@ function actionHtml(a, i){
         <span class="hint" style="margin:0">Popups show on the Commands overlay URL at the top of this tab. It needs its own browser source in your streaming software.</span>
       </div>`;
   }
+  else if(a.type === 'socard'){
+    body = socardEditorHtml(a, i);
+  }
   else if(a.type === 'audio'){
     const fname = a.path ? a.path.split(/[\\/]/).pop() : 'No file selected';
     body = `<div class="row mt" style="align-items:center;gap:8px;flex-wrap:wrap">
@@ -2190,6 +2292,7 @@ function eventExtraHtml(ev, c){
 
 function renderCommandEditor(c){
   const host = $('cmdEditor');
+  socEditCmd = c;
 
   // Opening a different command starts folded, so a long action chain is not a
   // wall of controls. Only fires on the switch, not on the many re-renders an
@@ -2450,6 +2553,8 @@ function wireCommandEditor(c){
         x.hidden = f === 'hype' ? !(set.has('hypestart') || set.has('hypelevel')) : !set.has(f);
       });
       persist(); renderList();
+      // A Shoutout card step only offers its raid line when a raid sets the command off.
+      if(cb.dataset.ev === 'raid' && (c.actions || []).some(x => x.type === 'socard')) renderCommandEditor(c);
     });
   });
   $('cmdEdWhen').addEventListener('change', e => { c.when = e.target.value; persist(); renderList(); });
@@ -2512,11 +2617,12 @@ function wireCommandEditor(c){
       renderCommandEditor(c);
     }
     else if(act === 'del'){ collapsed.delete(a.aid); c.actions.splice(i,1); persist(); renderCommandEditor(c); renderList(); }
+    else if(act.startsWith('soc') && await socardClick(act, btn, a, i, c)){ /* handled */ }
     else if(act === 'poptab'){ popTabs.set(a.aid, btn.dataset.tab); renderCommandEditor(c); }
     else if(act === 'popspot'){ a.position = btn.dataset.v; persist(); renderCommandEditor(c); }
     else if(act === 'insvar'){
       // Puts the variable where the cursor was in that step's text box.
-      const field = btn.dataset.field === 'poptext' ? 'poptext' : 'text';
+      const field = ['poptext', 'socmsg'].includes(btn.dataset.field) ? btn.dataset.field : 'text';
       const box = $('cmdActions').querySelector(`[data-act="${field}"][data-i="${i}"]`);
       if(!box) return;
       const at = box.selectionStart ?? box.value.length, end = box.selectionEnd ?? at;
@@ -2577,6 +2683,7 @@ function wireCommandEditor(c){
       persist(); renderCommandEditor(c); renderList();
     }
     else if(act === 'color'){ a.color = el.value; persist(); }
+    else if(act.startsWith('soc') && socardChange(act, el, a, i, c)){ /* handled */ }
     // ── Tool action ──
     else if(act === 'tool'){
       a.tool = el.value;
@@ -2632,6 +2739,7 @@ function wireCommandEditor(c){
       persist();
       return;   // don't re-render: it would blow away focus mid-typing
     }
+    if(act.startsWith('soc') && socardInput(act, el, a, i)) return;
     if(act === 'text' || act === 'poptext'){ a.text = el.value; persist(); queuePreview(c); }
     else if(act === 'vol'){
       a.volume = parseInt(el.value);
@@ -2733,6 +2841,174 @@ function wireCommandEditor(c){
 }
 
 let previewTimer = null;
+
+// ── Shoutout card editor ─────────────────────────────────────────────────────
+// Five parts like "Show on overlay": Style, What shows, Where, How it moves and
+// Look. A preview under the parts redraws the card on every change.
+
+const SOC_VARS = ['{targetusername}', '{targetgame}', '{raiders}', '{user}'];
+const SOC_SAMPLE_AVATAR = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><defs><linearGradient id="a" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b5cf6"/><stop offset="1" stop-color="#ec4899"/></linearGradient></defs><rect width="200" height="200" fill="url(#a)"/><circle cx="100" cy="82" r="40" fill="#fde68a"/><rect x="40" y="132" width="120" height="70" rx="35" fill="#fde68a"/></svg>');
+const SOC_SAMPLE_ART = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400"><rect width="300" height="400" fill="#2f6f3e"/><circle cx="220" cy="80" r="50" fill="#f6c453"/><path d="M0 300 L80 200 L160 290 L240 180 L300 260 L300 400 L0 400Z" fill="#6b4f2a"/></svg>');
+
+function socStyles(){ return (window.SparkSoCard && window.SparkSoCard.STYLES) || []; }
+function socStyle(a){ return window.SparkSoCard ? window.SparkSoCard.styleOf(a.style) : { acc:'#ffffff', card:'#000000', ink:'#ffffff', radius:1 }; }
+function socColor(i, act, label, val){
+  return `<div><label>${label}</label><input type="color" data-act="${act}" data-i="${i}" value="${esc(val)}" style="width:50px;height:32px;border:none;background:none;cursor:pointer"></div>`;
+}
+
+function socardEditorHtml(a, i){
+  const tab = popTabs.get(a.aid) || 'style';
+  const tabBtn = (id, l) => `<button type="button" data-act="soctab" data-i="${i}" data-tab="${id}" class="${tab===id?'on':''}">${l}</button>`;
+  const st = socStyle(a);
+  let panel = '';
+
+  if(tab === 'style'){
+    panel = `<div class="soc-tiles">${socStyles().map(x => `<button type="button" class="soc-tile${a.style===x.id?' on':''}" data-act="socstyle" data-i="${i}" data-v="${x.id}" title="${esc(x.name)}">
+        <span class="soc-sw" style="background:linear-gradient(135deg,${x.card} 0 55%,${x.acc} 55% 100%)"></span>${esc(x.name)}</button>`).join('')}</div>
+      <div class="hint">Picking a style puts back its own colours, font and shape. Change them under Look.</div>`;
+  }
+  else if(tab === 'content'){
+    const raidOn = !!(socEditCmd && (socEditCmd.events || []).includes('raid'));
+    panel = `<label>Message</label>
+      <textarea data-act="socmsg" data-i="${i}" rows="2" style="width:100%" placeholder="Go check out {targetusername}!">${esc(a.message||'')}</textarea>
+      <div class="cmd-vars"><span class="hint" style="margin:0">Insert:</span>${SOC_VARS.map(v =>
+        `<button type="button" class="cmd-var" data-act="insvar" data-i="${i}" data-field="socmsg" data-v="${v}">${v}</button>`).join('')}</div>
+      <label class="checkrow mt"><input type="checkbox" data-act="socshowgame" data-i="${i}" ${a.showGame!==false?'checked':''}> Show the game they last streamed, over its box art</label>
+      ${a.showGame!==false ? `<div><label>Label above the game</label><input type="text" data-act="socgamelabel" data-i="${i}" value="${esc(a.gameLabel==null?'Last seen streaming':a.gameLabel)}" maxlength="40" style="width:100%"></div>` : ''}
+      ${raidOn ? `<label class="checkrow mt"><input type="checkbox" data-act="socshowraid" data-i="${i}" ${a.showRaid!==false?'checked':''}> Show how many came with the raid</label>
+      ${a.showRaid!==false ? `<div><input type="text" data-act="socraidtext" data-i="${i}" value="${esc(a.raidText||'')}" maxlength="60" placeholder="Raiding with {raiders}" style="width:100%"></div>` : ''}`
+      : `<div class="hint mt">On a command set off by a raid, the card can also say how many came. That option shows here once <strong>Someone raids you</strong> is ticked under Triggers.</div>`}
+      <div class="hint">The card is about whoever is named after the command (<code>!so @someone</code>), or the raider when a raid sets it off. If nobody is named, it is about whoever ran the command. Their picture, name and game come from Twitch.</div>`;
+  }
+  else if(tab === 'place'){
+    const spots = POPUP_POSITIONS.map(p => `<button type="button" class="cmd-spot${(a.position||'middle-center')===p.v?' on':''}" data-act="socspot" data-i="${i}" data-v="${p.v}" title="${p.l}" aria-label="${p.l}"><span></span></button>`).join('');
+    panel = `<div class="cmd-spots">${spots}</div>
+      <div class="hint">${esc((POPUP_POSITIONS.find(p => p.v === (a.position||'middle-center')) || {}).l || '')}</div>`;
+  }
+  else if(tab === 'motion'){
+    const opts = sel => POPUP_ANIMS.map(p => `<option value="${p.v}" ${sel===p.v?'selected':''}>${p.l}</option>`).join('');
+    panel = `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px">
+        <div><label>Comes in with</label><select data-act="socanimin" data-i="${i}">${opts(a.animIn||'drop')}</select></div>
+        <div><label>Leaves with</label><select data-act="socanimout" data-i="${i}">${opts(a.animOut||'fade')}</select></div>
+        <div><label>Seconds on screen</label><input type="number" data-act="socduration" data-i="${i}" value="${a.duration||8}" min="2" max="60"></div>
+      </div>`;
+  }
+  else {
+    const shape = a.avatarShape || '';
+    const rad = a.radius == null ? st.radius : a.radius;
+    panel = `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px">
+        ${socColor(i, 'socacc', 'Accent', a.acc || st.acc)}
+        ${socColor(i, 'soccard', 'Card', a.card || st.card)}
+        ${socColor(i, 'socink', 'Text', a.ink || st.ink)}
+        <div><label>Font</label><select data-act="socfont" data-i="${i}">${fontOptionsHtml(a.font || '', { blank: "Style's own (" + esc(st.font || '') + ')' })}</select></div>
+        <div><label>Picture shape</label><select data-act="socshape" data-i="${i}">
+          <option value="" ${shape===''?'selected':''}>Style's own</option>
+          <option value="circle" ${shape==='circle'?'selected':''}>Circle</option>
+          <option value="rounded" ${shape==='rounded'?'selected':''}>Rounded square</option>
+          <option value="square" ${shape==='square'?'selected':''}>Square</option>
+        </select></div>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-top:10px">
+        <div><label>Size: <span id="socScaleV${i}">${a.scale||100}%</span></label><input type="range" data-act="socscale" data-i="${i}" min="50" max="200" step="5" value="${a.scale||100}"></div>
+        <div><label>Corner roundness</label><input type="range" data-act="socradius" data-i="${i}" min="0" max="3" step="0.1" value="${rad}"></div>
+        <div><label>Game picture strength</label><input type="range" data-act="socart" data-i="${i}" min="0" max="100" step="5" value="${a.artOpacity==null?60:a.artOpacity}"></div>
+      </div>
+      <div class="row mt" style="gap:14px;flex-wrap:wrap;align-items:center">
+        <label class="checkrow" style="margin:0"><input type="checkbox" data-act="socglow" data-i="${i}" ${a.glow?'checked':''}> Glow in the accent colour</label>
+        <button type="button" class="btn-sm btn-ghost" data-act="socreset" data-i="${i}">Use the style's own look</button>
+      </div>`;
+  }
+
+  return `<div class="stg-seg cmd-subtabs" role="group" aria-label="Part of this step">
+      ${tabBtn('style','Style')}${tabBtn('content','What shows')}${tabBtn('place','Where')}${tabBtn('motion','How it moves')}${tabBtn('look','Look')}
+    </div>
+    <div class="cmd-subpanel">${panel}</div>
+    <div class="soc-prev" data-socprev="${i}"></div>
+    <div class="row mt" style="gap:10px;align-items:center;flex-wrap:wrap">
+      <button class="btn-sm" data-act="soctest" data-i="${i}">Test on overlay</button>
+      <span class="hint" style="margin:0">The test shows your own channel (as a raid with 24 when this command has the raid trigger). Cards show on the Commands overlay URL at the top of this tab.</span>
+    </div>`;
+}
+
+// Draws one step's card into its preview box, shrunk to fit.
+async function paintSocPreview(a, i){
+  const box = $('cmdActions') && $('cmdActions').querySelector(`[data-socprev="${i}"]`);
+  if(!box || !window.SparkSoCard) return;
+  const raid = !!(socEditCmd && (socEditCmd.events || []).includes('raid'));
+  const ctx = { user: store.twitch.login || 'you', login: store.twitch.login || 'you', args: 'CoolViewer42', kind: raid ? 'raid' : '', amount: 24 };
+  const sub = t => String(t || '').replace(/\{targetusername\}|\{display\}/gi, 'CoolViewer42').replace(/\{targetgame\}/gi, 'Timberborn').replace(/\{raiders\}/gi, '24');
+  const ev = await socardEvent(Object.assign({}, a, { message: sub(a.message), raidText: sub(a.raidText) }), ctx,
+    { name:'CoolViewer42', avatar: SOC_SAMPLE_AVATAR, game:'Timberborn', art: SOC_SAMPLE_ART });
+  const card = window.SparkSoCard.build(ev);
+  const holder = document.createElement('div');
+  holder.className = 'soc-prev-in';
+  holder.appendChild(card);
+  box.innerHTML = '';
+  box.appendChild(holder);
+  requestAnimationFrame(() => {
+    const bw = box.clientWidth - 24, bh = 340;
+    const cw = card.offsetWidth, ch = card.offsetHeight;
+    const k = Math.min(1, bw / (cw || 1), bh / (ch || 1));
+    holder.style.transform = 'scale(' + k + ')';
+    box.style.height = Math.ceil(ch * k + 30) + 'px';
+  });
+}
+
+// Click, change and input on a Shoutout card step. Returns true when handled.
+async function socardClick(act, btn, a, i, c){
+  if(act === 'soctab'){ popTabs.set(a.aid, btn.dataset.tab); renderCommandEditor(c); return true; }
+  if(act === 'socstyle'){
+    a.style = btn.dataset.v;
+    a.acc = a.card = a.ink = a.font = a.avatarShape = ''; a.radius = null;
+    persist(); renderCommandEditor(c); renderList(); return true;
+  }
+  if(act === 'socreset'){
+    a.acc = a.card = a.ink = a.font = a.avatarShape = ''; a.radius = null; a.glow = false; a.artOpacity = 60; a.scale = 100;
+    persist(); renderCommandEditor(c); return true;
+  }
+  if(act === 'socspot'){ a.position = btn.dataset.v; persist(); renderCommandEditor(c); return true; }
+  if(act === 'soctest'){
+    flash(btn, 'Sent');
+    const me = store.twitch.login || '';
+    try{
+      const raid = !!(c.events || []).includes('raid');
+      const ev = await socardEvent(a, { user: me, login: me, args: me, kind: raid ? 'raid' : '', amount: 24 });
+      if(!ev.name){ toast('Connect Twitch in Settings first, so the test can show your own channel.', 'warn'); return true; }
+      await invoke('commands_overlay_event', { event: ev });
+    }catch(e){ toast(String(e && e.message ? e.message : e), 'err'); }
+    return true;
+  }
+  return false;
+}
+function socardChange(act, el, a, i, c){
+  if(act === 'socanimin'){ a.animIn = el.value; persist(); return true; }
+  if(act === 'socanimout'){ a.animOut = el.value; persist(); return true; }
+  if(act === 'socfont'){ a.font = el.value; persist(); paintSocPreview(a, i); return true; }
+  if(act === 'socshape'){ a.avatarShape = el.value; persist(); paintSocPreview(a, i); return true; }
+  if(act === 'socglow'){ a.glow = el.checked; persist(); paintSocPreview(a, i); return true; }
+  if(act === 'socshowgame'){ a.showGame = el.checked; persist(); renderCommandEditor(c); return true; }
+  if(act === 'socshowraid'){ a.showRaid = el.checked; persist(); renderCommandEditor(c); return true; }
+  return false;
+}
+function socardInput(act, el, a, i){
+  const num = (lo, hi, d) => { const v = parseFloat(el.value); return isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; };
+  if(act === 'socmsg') a.message = el.value;
+  else if(act === 'socgamelabel') a.gameLabel = el.value;
+  else if(act === 'socraidtext') a.raidText = el.value;
+  else if(act === 'socacc') a.acc = el.value;
+  else if(act === 'soccard') a.card = el.value;
+  else if(act === 'socink') a.ink = el.value;
+  else if(act === 'socradius') a.radius = num(0, 3, 1);
+  else if(act === 'socscale'){ a.scale = num(50, 200, 100); const l = $('socScaleV' + i); if(l) l.textContent = a.scale + '%'; }
+  else if(act === 'socart') a.artOpacity = num(0, 100, 60);
+  else if(act === 'socduration') a.duration = num(2, 60, 8);
+  else return false;
+  persist();
+  if(act !== 'socduration') paintSocPreview(a, i);
+  if(act === 'socmsg') renderList();
+  return true;
+}
+
 function queuePreview(c){
   clearTimeout(previewTimer);
   previewTimer = setTimeout(()=>{ updatePreviews(c).catch(()=>{}); }, 350);
@@ -2745,6 +3021,7 @@ async function updatePreviews(c){
   for(let i = 0; i < (c.actions||[]).length; i++){
     const a = c.actions[i];
     const el = host.querySelector(`[data-preview="${i}"]`);
+    if(a && a.type === 'socard'){ paintSocPreview(a, i).catch(() => {}); continue; }
     if(!el || !a) continue;
     if(!['chat','announce','popup'].includes(a.type)) continue;
     if(!String(a.text||'').trim()){ el.textContent = ''; continue; }

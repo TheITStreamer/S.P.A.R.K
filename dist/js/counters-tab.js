@@ -437,3 +437,15 @@ export async function initCounters(){
 
   pushOverlay(); // seed the overlay snapshot immediately
 }
+
+// ── Home widget ────────────────────────────────────────────────────────────────
+export function countersHomeList(){ return counters.map(c => ({ id: c.id, name: c.name || 'Counter' })); }
+export function counterHomeState(id){
+  const c = counters.find(x => x.id === id);
+  return c ? { id: c.id, name: c.name || 'Counter', value: Number(c.value) || 0 } : null;
+}
+// dir is 1 or -1; moves by the counter's own step, like its + and - buttons here.
+export function counterHomeStep(id, dir){
+  const c = counters.find(x => x.id === id); if(!c) return;
+  setValue(c, (c.value || 0) + (c.step || 1) * (dir < 0 ? -1 : 1));
+}
