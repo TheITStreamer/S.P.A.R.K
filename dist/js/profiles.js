@@ -22,20 +22,11 @@ import { store } from './store.js';
 
 const { invoke } = window.__TAURI__.core;
 
-// Domain -> the save command that writes it. Order matters only for tidiness.
-export const PROFILED_DOMAINS = {
-  wheel:       'save_wheel',
-  giveaway:    'save_giveaway',
-  timers:      'save_timers',
-  tasks:       'save_tasks',
-  goals:       'save_goals',
-  checkins:    'save_checkins',
-  songrequest: 'save_songrequest',
-  chat:        'save_chat',
-  counters:    'save_counters',
-  credits:     'save_credits',
-  diy:         'save_diy',
-};
+// The parts of the setup that belong to a profile.
+export const PROFILED_DOMAINS = [
+  'wheel', 'giveaway', 'timers', 'tasks', 'goals', 'checkins', 'songrequest',
+  'chat', 'counters', 'credits', 'diy',
+];
 
 // Settings keys that belong to a profile. Everything else in settings is global
 // and must survive a switch untouched, most importantly the profile list itself
@@ -101,7 +92,7 @@ function stripCredits(credits){
 export async function snapshotCurrent(){
   const data = await invoke('load_all_data');
   const snap = {};
-  Object.keys(PROFILED_DOMAINS).forEach(k=>{
+  PROFILED_DOMAINS.forEach(k=>{
     if(k==='checkins')     snap[k] = stripCheckins(data[k]);
     else if(k==='credits') snap[k] = stripCredits(data[k]);
     else                   snap[k] = clone(data[k]) ?? {};
@@ -112,11 +103,12 @@ export async function snapshotCurrent(){
   return snap;
 }
 
-// Writes a snapshot back through the same commands the tabs use, so nothing
-// bypasses the normal persistence path.
+// Puts a snapshot in place of the live setup, in one step. Tabs still open on
+// the old setup cannot save over it, because switchProfile holds their saves.
 export async function applySnapshot(snap){
   const live = await invoke('load_all_data');
-  for(const [key, cmd] of Object.entries(PROFILED_DOMAINS)){
+  const setup = {};
+  for(const key of PROFILED_DOMAINS){
     let payload = clone(snap && snap[key]) ?? {};
     if(key==='checkins') payload = restoreCheckins(payload);
     if(key==='credits'){
@@ -125,7 +117,7 @@ export async function applySnapshot(snap){
       const sess = (live.credits || {}).session;
       if(sess) payload.session = clone(sess);
     }
-    await invoke(cmd, { data: payload });
+    setup[key] = payload;
   }
   // Merge the profiled settings keys over the live ones, leaving tokens, caches
   // and the profile list exactly as they were.
@@ -134,7 +126,8 @@ export async function applySnapshot(snap){
     if(incoming[k]!==undefined) store.settings[k] = clone(incoming[k]);
     else delete store.settings[k];
   });
-  await invoke('save_app_settings', { data: store.settings });
+  setup.settings = store.settings;
+  await invoke('replace_setup', { data: setup });
 }
 
 // ── Profile management ────────────────────────────────────────────────────────
@@ -213,21 +206,28 @@ export async function switchProfile(id){
   if(id===activeProfileId()) return { ok:false, reason:'That profile is already active.' };
 
   const outgoing = activeProfile();
-  const snap = await snapshotCurrent();
-  // Park the outgoing profile's data BEFORE anything is overwritten, so an
-  // interrupted switch still leaves both setups intact.
-  if(outgoing) await invoke('save_profile_data', { id: outgoing.id, data: snap });
+  // Tabs save a moment after a change. Those saves are given time to land, then
+  // held until the window has reloaded on the new setup.
+  await new Promise(r => setTimeout(r, 450));
+  await invoke('hold_saves', { everything: false });
+  try{
+    const snap = await snapshotCurrent();
+    // Park the outgoing profile's data BEFORE anything is overwritten, so an
+    // interrupted switch still leaves both setups intact.
+    if(outgoing) await invoke('save_profile_data', { id: outgoing.id, data: snap });
 
-  const incoming = (await invoke('load_profile_data', { id: target.id })) || {};
-  store.settings.activeProfileId = target.id;
-  await invoke('save_app_settings', { data: store.settings });
-  // The incoming profile is the live one now, so its stored snapshot is stale
-  // by definition. Dropping it mirrors the old `target.data = null` and keeps a
-  // backup from carrying a copy that contradicts the live data.
-  await invoke('delete_profile_data', { id: target.id }).catch(()=>{});
-
-  // No explicit flush needed: every save_* command calls do_save, so the file
-  // is already written by the time applySnapshot returns.
-  await applySnapshot(incoming);
-  return { ok:true, name: target.name };
+    const incoming = (await invoke('load_profile_data', { id: target.id })) || {};
+    store.settings.activeProfileId = target.id;
+    await applySnapshot(incoming);
+    // The incoming profile is the live one now, so its stored snapshot is stale
+    // by definition. Dropping it mirrors the old `target.data = null` and keeps a
+    // backup from carrying a copy that contradicts the live data.
+    await invoke('delete_profile_data', { id: target.id }).catch(()=>{});
+    return { ok:true, name: target.name };
+  }catch(err){
+    // Still on the old profile: carry on as before.
+    if(outgoing) store.settings.activeProfileId = outgoing.id;
+    await invoke('release_saves').catch(()=>{});
+    throw err;
+  }
 }

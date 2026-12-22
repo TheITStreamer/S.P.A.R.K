@@ -4,12 +4,13 @@ import {
   defaultCfg, deepMerge, applyPreset, PRESETS,
   ROLE_KEYS, ROLE_LABELS, SHAPES, SHAPE_LABELS, ANIMS, ANIM_LABELS, DIRS,
   BACKGROUNDS, BACKGROUND_LABELS, DIRECTIONAL_ANIMS, TAILS, TAIL_LABELS,
-  FONT_WEIGHTS, TRANSFORMS, BADGE_MODES, FX_LIST, viewerStyleFrom,
+  FONT_WEIGHTS, TRANSFORMS, BADGE_MODES, AVATAR_SHAPES, AVATAR_SPOTS, FX_LIST, viewerStyleFrom,
 } from './chat-defaults.js';
 import { playSound as playAudioFile } from './audio.js';
 import { fontChoices } from './fonts.js';
 import { uiAlert, uiConfirm, uiPrompt, undoToast, toast } from './ui.js';
 import { autoFold } from './kit.js';
+import { setChatAssets } from './chat-text.js';
 import { createStage } from './stage.js';
 
 const { invoke } = window.__TAURI__.core;
@@ -27,8 +28,10 @@ let botCheckedAt = 0;
 // login -> pronoun text ('' = none set), or null while a lookup is running
 const pronounCache = new Map();
 let pronounError = '';
+// user id -> profile picture address, '' while a lookup is running
+const avatarCache = new Map();
+let avatarError = '', avatarQueue = [], avatarTimer = null;
 let assetStatus = null;
-let assetsTimer = null;
 let chatStage = null;
 // Settings a preset never touches: they decide which messages show, belong to
 // one viewer, or list the other chat boxes.
@@ -502,9 +505,9 @@ function wireMotionSection(){
   bind('lfFxColor', l.fx, 'flashColor', 'color');
 }
 
-// ── Emotes, badges and pronouns ──────────────────────────────────────────────
+// ── Emotes, badges, profile pictures and pronouns ──────────────────────────────────────────────
 function emoteSectionHtml(){
-  const l = cfg.layout, em = l.emotes, pr = l.pronouns;
+  const l = cfg.layout, em = l.emotes, pr = l.pronouns, av = l.avatar;
   const mode = l.showBadgeIcons===false ? 'none' : (l.badgeMode||'spark');
   return `
   ${checkInput('lfEmotes', l.showEmotes, 'Show emotes as pictures')}
@@ -533,6 +536,15 @@ function emoteSectionHtml(){
   ${subHead('Badges')}
   ${grid(2, field('Badges next to names', selectInput('lfBadgeMode', BADGE_MODES, mode)))}
   <div class="hint">SPARK role icons are the ones set per role below. Real Twitch badges are the ones viewers see in Twitch chat.</div>
+  ${subHead('Profile pictures')}
+  ${checkInput('lfAv', av.show, "Show people's Twitch profile pictures")}
+  ${grid(3, `
+    ${field('Size (% of text size)', numInput('lfAvSize', av.scale, 80, 800, 10))}
+    ${field('Shape', selectInput('lfAvShape', AVATAR_SHAPES, av.shape))}
+    ${field('Where', selectInput('lfAvPos', AVATAR_SPOTS, av.pos))}
+  `)}
+  <div class="hint">Pictures grow and shrink with the text size of each role. Someone's first message shows right away and their picture follows a moment later. The preview uses letters, because its viewers are made up.</div>
+  <div class="hint" id="chAvErr" style="color:var(--danger,#ff6b6b)">${avatarError?esc(avatarError):''}</div>
   ${subHead('Pronouns')}
   ${checkInput('lfPron', pr.show, 'Show pronouns next to names')}
   ${grid(4, `
@@ -546,11 +558,11 @@ function emoteSectionHtml(){
 }
 function rebuildEmoteSection(){ const el = $('chEmoteSection'); if(!el) return; el.innerHTML = emoteSectionHtml(); wireEmoteSection(); renderAssetStatus(); }
 function wireEmoteSection(){
-  const l = cfg.layout, em = l.emotes, pr = l.pronouns;
+  const l = cfg.layout, em = l.emotes, pr = l.pronouns, av = l.avatar;
   bind('lfEmotes', l, 'showEmotes', 'check');
-  bind('lfE7tv', em, 'seventv', 'check', { after: refetchAssetsSoon });
-  bind('lfEbttv', em, 'bttv', 'check', { after: refetchAssetsSoon });
-  bind('lfEffz', em, 'ffz', 'check', { after: refetchAssetsSoon });
+  bind('lfE7tv', em, 'seventv', 'check');
+  bind('lfEbttv', em, 'bttv', 'check');
+  bind('lfEffz', em, 'ffz', 'check');
   on('lfAssetReload', 'click', ()=>fetchEmotes());
   bind('lfBig', em, 'big', 'check');
   bind('lfBigSize', em, 'bigSize', 'int');
@@ -562,6 +574,10 @@ function wireEmoteSection(){
     l.showBadgeIcons = e.target.value !== 'none';
     markCustom(); persist();
   });
+  bind('lfAv', av, 'show', 'check');
+  bind('lfAvSize', av, 'scale', 'int');
+  bind('lfAvShape', av, 'shape', 'select');
+  bind('lfAvPos', av, 'pos', 'select');
   bind('lfPron', pr, 'show', 'check');
   bind('lfPronColor', pr, 'color', 'color');
   bind('lfPronBg', pr, 'bg', 'color');
@@ -1340,6 +1356,30 @@ function lookupPronoun(login){
   });
 }
 
+// Ids asked for within a moment of each other go to Twitch together. A failed
+// lookup is tried again on that person's next message.
+function lookupAvatar(id){
+  if(avatarCache.size > 5000) avatarCache.clear();
+  avatarCache.set(id, '');
+  avatarQueue.push(id);
+  if(!avatarTimer) avatarTimer = setTimeout(sendAvatarQueue, 200);
+}
+async function sendAvatarQueue(){
+  const ids = avatarQueue; avatarQueue = []; avatarTimer = null;
+  let problem = '';
+  try{
+    const got = await invoke('twitch_avatars', { userIds: ids }) || {};
+    ids.forEach(id=>{ if(got[id]) avatarCache.set(id, got[id]); });
+    if(Object.keys(got).length) invoke('chat_overlay_message', { event:{ type:'chat-avatars', avatars:got } });
+  }catch(err){
+    ids.forEach(id=>avatarCache.delete(id));
+    problem = 'Profile pictures did not load: ' + String((err && err.message) || err);
+  }
+  if(problem === avatarError) return;
+  avatarError = problem;
+  const el = $('chAvErr'); if(el) el.textContent = problem;
+}
+
 async function chatHandler(e){
   const d = e.detail;
   const uname = lower(d.username);
@@ -1371,6 +1411,12 @@ async function chatHandler(e){
   entry.held = holdReason(d, uname, isFollower);
   // Pronouns already known go with the message; unknown ones are looked up
   // and filled in on screen when the answer comes back.
+  const wantAvatars = allLooks().some(l=>l.layout && l.layout.avatar && l.layout.avatar.show) || diyWants('avatars');
+  if(wantAvatars && /^\d+$/.test(d.user_id||'') && (!entry.held || entry.held==='new')){
+    const pic = avatarCache.get(d.user_id);
+    if(pic) ev.avatar = pic;
+    else if(pic === undefined) lookupAvatar(d.user_id);
+  }
   const wantPronouns = allLooks().some(l=>l.layout && l.layout.pronouns && l.layout.pronouns.show) || diyWants('pronouns');
   if(wantPronouns && uname && (!entry.held || entry.held==='new')){
     const p = pronounCache.get(uname);
@@ -1416,15 +1462,6 @@ function diyWants(key){
   const list = (store.diy && Array.isArray(store.diy.widgets)) ? store.diy.widgets : [];
   return list.some(w=>w && w.type==='chat' && w.extras && w.extras[key]);
 }
-function wantedSources(){
-  const looks = allLooks();
-  const any = k => looks.some(l=>l.layout && l.layout.emotes && l.layout.emotes[k]);
-  const diy = diyWants('thirdParty');
-  return { seventv: any('seventv') || diy, bttv: any('bttv') || diy, ffz: any('ffz') || diy, badges: true };
-}
-let lastSourcesKey = '';
-
-function refetchAssetsSoon(){ clearTimeout(assetsTimer); assetsTimer = setTimeout(fetchEmotes, 700); }
 
 function renderAssetStatus(){
   const el = $('chAssetStatus'); if(!el) return;
@@ -1447,13 +1484,16 @@ async function fetchEmotes(){
     invoke('twitch_get_global_emotes').catch(()=>({emotes:[]})),
   ]);
   const twitch = [...(gl.emotes||[]), ...(ch.emotes||[])].filter(e=>e.name && e.url);
-  const sources = wantedSources();
-  lastSourcesKey = JSON.stringify(sources);
+  // All of them: each chat box and widget leaves out the ones it has switched
+  // off, and the chats inside SPARK show every kind.
+  const sources = { seventv:true, bttv:true, ffz:true, badges:true };
   let extra = { emotes:{}, badges:{}, errors:[] };
   try{
     extra = await invoke('twitch_chat_assets', { broadcasterId: store.twitch.userId, sources });
   }catch(err){ extra.errors = [String((err && err.message) || err)]; }
-  invoke('chat_overlay_assets', { assets: { twitch, emotes: extra.emotes||{}, badges: extra.badges||{} } }).catch(()=>{});
+  const assets = { twitch, emotes: extra.emotes||{}, badges: extra.badges||{} };
+  setChatAssets(assets);
+  invoke('chat_overlay_assets', { assets }).catch(()=>{});
   assetStatus = {
     count: Object.keys(extra.emotes||{}).length,
     badges: Object.keys(extra.badges||{}).length,
@@ -1520,9 +1560,6 @@ export async function initChat(){
   if(store.twitch.connected){ fetchEmotes(); refreshBotLogin(true); }
   window.addEventListener('spark-twitch-status', e=>{ if(e.detail?.connected){ fetchEmotes(); refreshBotLogin(true); } });
   window.addEventListener('spark-chat', chatHandler);
-  // A D.I.Y widget switched outside emotes on or off: load them if that changed what is needed.
-  window.addEventListener('spark-diy-extras', ()=>{
-    if(store.twitch.connected && JSON.stringify(wantedSources()) !== lastSourcesKey) refetchAssetsSoon();
-  });
+  window.addEventListener('spark-chat-shared', chatHandler);
   window.addEventListener('spark-goal', goalHandler);
 }

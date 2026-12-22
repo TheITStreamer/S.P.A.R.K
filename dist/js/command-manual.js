@@ -85,7 +85,8 @@ function builtIns(data, enabledOnly){
 
   // Timers
   if(use('timers')){
-    add('!timer', 'Restart a timer by its name: !timer break', 'viewer');
+    const TIMER = ((data.timers || {}).autoGlobal || {}).timerCmdWho || 'mod';
+    add('!timer', 'Restart a timer by its name: !timer break', TIMER);
     add('!stm', 'Start a timer by number: !stm 1, or !stm all', 'mod');
     add('!ptm', 'Pause a timer by number: !ptm 1, or !ptm all', 'mod');
     add('!rtm', 'Reset a timer by number: !rtm 1, or !rtm all', 'mod');

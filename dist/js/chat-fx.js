@@ -257,10 +257,20 @@
     return h + '</span>';
   }
 
+  // A stand-in profile picture for made-up viewers (previews and simulated
+  // messages): the first letter of the name on the person's chat colour.
+  function letterAvatar(name, color) {
+    var bg = /^#[0-9a-f]{6}$/i.test(String(color || '')) ? color : '#9146ff';
+    var ch = esc((Array.from(String(name || '?'))[0] || '?').toUpperCase());
+    return 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+      + '<rect width="100" height="100" fill="' + bg + '"/><text x="50" y="69" font-size="54" font-weight="700" '
+      + 'font-family="Segoe UI,Arial,sans-serif" text-anchor="middle" fill="#fff">' + ch + '</text></svg>');
+  }
+
   window.SparkChatFx = {
     esc: esc, safeUrl: safeUrl, buildText: buildText, replySkip: replySkip,
     isShouting: isShouting, isEmojiOnly: isEmojiOnly, pickEffects: pickEffects,
     bangVars: bangVars, sparklesHtml: sparklesHtml, italicizeQuotes: italicizeQuotes,
-    layerWrap: layerWrap,
+    layerWrap: layerWrap, letterAvatar: letterAvatar,
   };
 })();

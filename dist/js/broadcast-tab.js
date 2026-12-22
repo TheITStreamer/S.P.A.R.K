@@ -12,7 +12,8 @@
 // real and testable before either is filled in.
 
 import { store }                 from './store.js';
-import { $, esc, flash }         from './utils.js';
+import { chatHtml }              from './chat-text.js';
+import { $, esc, flash, adTimeMs } from './utils.js';
 import { uiAlert, uiConfirm, uiPrompt, undoToast, toast } from './ui.js';
 
 const { invoke } = window.__TAURI__.core;
@@ -589,10 +590,10 @@ async function refreshStatus(){
   // editing your title.
   try{
     const ad = await invoke('twitch_get_ad_schedule');
-    const next = ad && ad.next_ad_at;
+    const next = adTimeMs(ad && ad.next_ad_at);
     if(next){
-      const secs = Math.floor((new Date(next).getTime() - Date.now())/1000);
-      if(isFinite(secs) && secs > 0){
+      const secs = Math.floor((next - Date.now())/1000);
+      if(secs > 0){
         const m = Math.floor(secs/60), s = secs%60;
         bits.push(`next ad in ${m}m ${String(s).padStart(2,'0')}s`);
       }
@@ -611,7 +612,7 @@ async function refreshStatus(){
 // keeps "this message was deleted" honest without hunting for a DOM node.
 
 const CHAT_MAX = 200;
-let msgs = [];            // {id, msgId, userId, login, display, text, color, mod, sub, vip, broadcaster, removed}
+let msgs = [];            // {id, msgId, userId, login, display, text, emotes, action, color, mod, sub, vip, broadcaster, removed}
 let pinnedMsgId = '';
 let stickBottom = true;   // false once the user scrolls up to read something
 
@@ -638,6 +639,8 @@ function buildChatPane(){
       // through chat is not yanked away by every new message.
       stickBottom = (log.scrollHeight - log.scrollTop - log.clientHeight) < 40;
     });
+    // An emote's width is only known once it has loaded, which can add a line.
+    log.addEventListener('load', ()=>scrollIfStuck(log), true);
     // One delegated listener for the whole log. Wiring a listener per button
     // per message would mean hundreds of them, all needing tearing down again
     // as messages scroll off.
@@ -725,7 +728,7 @@ function msgHtml(m){
   return badgesFor(m)
     + `<span class="bc-msg-name" style="color:${colour}" data-act="user" data-i="${m.id}">${esc(m.display||m.login)}</span>`
     + `<span style="color:var(--muted)">: </span>`
-    + `<span>${esc(m.text)}</span>`
+    + `<span>${m.action ? '* ' : ''}${chatHtml(m.text, m.emotes)}</span>`
     + acts;
 }
 
@@ -862,7 +865,9 @@ function onChatMessage(d){
     userId:      d.user_id || '',
     login:       d.username || '',
     display:     d.display || d.username || '',
-    text:        d.action ? '* ' + (d.message || '') : (d.message || ''),
+    text:        d.message || '',
+    emotes:      d.emotes || '',
+    action:      !!d.action,
     color:       d.color || '',
     mod:         !!d.is_mod,
     sub:         !!d.is_sub,
@@ -1323,7 +1328,7 @@ async function endPoll(status){
   if(!activePoll) return;
   try{
     await invoke('twitch_end_poll', { pollId: activePoll.id, status });
-    activePoll = null; renderActivePoll();
+    activePoll = null; renderActivePoll(); secTag('poll', '');
     actOk(status === 'ARCHIVED' ? 'Poll cancelled.' : 'Poll ended.');
   }catch(e){ actWarn(String(e)); }
 }
@@ -1336,7 +1341,7 @@ async function endPred(status, winner){
     });
     // Locking keeps it on screen — it still needs resolving afterwards.
     if(status === 'LOCKED') await refreshActive();
-    else { activePred = null; renderActivePred(); }
+    else { activePred = null; renderActivePred(); secTag('pred', ''); }
     actOk(status === 'LOCKED' ? 'Predictions locked.'
         : status === 'CANCELED' ? 'Prediction cancelled, points refunded.'
         : 'Prediction paid out.');
@@ -1583,6 +1588,7 @@ export async function initBroadcast(){
   // Chat arrives as a global event forwarded by app.js, the same one the Chat
   // and Commands tabs listen to. No second IRC connection.
   window.addEventListener('spark-chat', e=>{ if(e.detail) onChatMessage(e.detail); });
+  window.addEventListener('spark-chat-shared', e=>{ if(e.detail) onChatMessage(e.detail); });
   // Deletes, timeouts and bans done anywhere (here, Twitch, another mod)
   // strike the matching lines here too.
   window.addEventListener('spark-chat-clear', e=>{

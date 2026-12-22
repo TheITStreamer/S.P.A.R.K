@@ -64,6 +64,7 @@ function cur(){
     current = null;
   }
   if(!current) current = blank(Date.now());
+  current.lastAt = Date.now();
   return current;
 }
 
@@ -102,9 +103,30 @@ function onSong(e){
   persist();
 }
 
+function hasContent(r){
+  return !!(r && (r.messages || r.followers.length || r.subs.length || r.bits.length || r.raids.length || r.songs.length));
+}
+
+// Files a stream SPARK never saw end (it was closed at the time) under past
+// recaps, ending at the last thing recorded. Nothing pops up or goes to chat.
+// Chat recorded while offline is not a stream and is not filed.
+function closeQuietly(){
+  if(!current || current.endedAt || !current.live) return;
+  current.endedAt = current.lastAt || Date.now();
+  if(!hasContent(current)) return;
+  const done = JSON.parse(JSON.stringify(current));
+  history = [done].concat(history.filter(h => h.id !== done.id)).slice(0, HISTORY_MAX);
+  persist();
+  renderCard();
+}
+
 function onStreamStart(e){
   const started = Date.parse((e.detail && e.detail.startedAt) || '') || Date.now();
-  current = blank(started);
+  // What was recorded since this stream began (chat arriving before SPARK
+  // knew it was live) belongs to it.
+  if(current && !current.endedAt && current.startedAt >= started - 60000) current.startedAt = started;
+  else { closeQuietly(); current = blank(started); }
+  current.live = true;
   persist();
 }
 
@@ -117,11 +139,15 @@ function onStream(e){
   }
   if(!current || current.endedAt) return;
   current.endedAt = Date.now();
+  // A stream that drops and comes back ends more than once; chat is thanked
+  // the first time only.
+  const thank = cfg.chat && !current.thanked;
+  if(thank) current.thanked = true;
   const done = JSON.parse(JSON.stringify(current));
   // A resumed stream updates its own history entry instead of adding another.
   history = [done].concat(history.filter(h => h.id !== done.id)).slice(0, HISTORY_MAX);
   persist();
-  if(cfg.chat) sayThanks(done);
+  if(thank) sayThanks(done);
   if(cfg.popup) showRecap(done);
 }
 
@@ -327,4 +353,5 @@ export function initRecap(){
   window.addEventListener('spark-song-played', onSong);
   window.addEventListener('spark-stream-start', onStreamStart);
   window.addEventListener('spark-stream', onStream);
+  window.addEventListener('spark-stream-missed-end', closeQuietly);
 }

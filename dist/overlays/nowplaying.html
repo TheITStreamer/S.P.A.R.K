@@ -265,6 +265,13 @@ function hide(){
   if(interpTimer){ clearInterval(interpTimer); interpTimer = null; }
 }
 
+// The song already playing when this page opened, moved on by the time since
+// SPARK last reported it.
+on('_snapshot', ev=>{
+  if(!ev || ev.type !== 'nowplaying') return;
+  const since = ev.isPlaying && ev._at ? Math.max(0, (Date.now() - ev._at) / 1000) : 0;
+  update({ ...ev, progress: Math.min((ev.progress||0) + since, ev.duration||0) });
+});
 on('nowplaying', ev=>update(ev));
 on('nowplaying_progress', ev=>{
   lastProgress = ev.progress || 0; lastDuration = ev.duration || 1; lastPollMs = Date.now();

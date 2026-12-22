@@ -128,7 +128,19 @@ function applyFirstStyles(cfg){
   }
 }
 
-on('first', ev=>{
+// The First Claim on screen when this page opened, unless its hide time is up.
+on('_snapshot', ev=>{
+  if(!ev || ev.type !== 'first') return;
+  const cfg = ev.cfg||{};
+  const gone = Date.now() - (ev._at||0);
+  const total = (cfg.hideSecs||30)*1000;
+  if(cfg.autoHide && gone >= total) return;
+  showFirst(ev, cfg.autoHide ? total - gone : 0);
+});
+
+on('first', ev=>showFirst(ev, ((ev.cfg||{}).hideSecs||30)*1000));
+
+function showFirst(ev, hideInMs){
   if(!SHOW_FIRST) return;
   const cfg = ev.cfg||{};
   const winner = cfg.winner||{};
@@ -144,9 +156,9 @@ on('first', ev=>{
   firstBlock.style.animation = name ? `${name} 0.45s cubic-bezier(.22,1,.36,1) both` : '';
   clearTimeout(hideTimer);
   if(cfg.autoHide){
-    hideTimer = setTimeout(hideFirst, (cfg.hideSecs||30)*1000);
+    hideTimer = setTimeout(hideFirst, hideInMs);
   }
-});
+}
 
 on('first_clear', hideFirst);
 

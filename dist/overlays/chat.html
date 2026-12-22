@@ -55,6 +55,12 @@ html,body{width:100%;height:100%;background:transparent;overflow:hidden}
 .chat-first{font-size:.72em;font-weight:800;padding:1px 7px;border-radius:999px;color:#141018;white-space:nowrap;align-self:center}
 .chat-badge{flex-shrink:0}
 .chat-badge-img{height:1.25em;width:auto;max-width:2.5em;object-fit:contain;vertical-align:middle;align-self:center}
+.chat-av{flex:none;align-self:center;overflow:hidden;background:rgba(128,128,128,.35)}
+.chat-av.circle{border-radius:50%}
+.chat-av.rounded{border-radius:22%}
+.chat-av img{display:block;width:100%;height:100%;object-fit:cover}
+.chat-av.side{position:absolute}
+.chat-msg.av-name{align-items:center}
 .chat-user{white-space:nowrap}
 .chat-pron{font-size:.72em;font-weight:700;padding:1px 6px;border-radius:5px;white-space:nowrap;align-self:center}
 .chat-colon{opacity:.75}
@@ -118,7 +124,7 @@ html,body{width:100%;height:100%;background:transparent;overflow:hidden}
 
 <script src="/js/chat-fx.js"></script>
 <script type="module">
-import { setTool, on, startPolling } from '/js/overlay-common.js';
+import { setTool, on, replayOnLoad, startPolling } from '/js/overlay-common.js';
 import { defaultCfg, deepMerge } from '/js/chat-defaults.js';
 
 const qs = new URLSearchParams(location.search);
@@ -143,6 +149,7 @@ let tiltFlip = false;
 // message has no emote ranges). third: name -> {u, b, z}. badges: set -> version -> url.
 let ASSETS = { third:{}, badges:{}, helix:{} };
 const pronounsByUser = {};
+const avatarsById = {};   // Twitch user id -> picture address
 const loadedFonts = new Set();
 
 // System fonts are not on Google Fonts; asking for them only produces errors.
@@ -292,6 +299,32 @@ function pronounHtml(text){
   return `<span class="chat-pron" style="color:${col};background:${bgc}${p.upper?';text-transform:uppercase':''}">${escHtml(text)}</span>`;
 }
 
+// A profile picture. Its space is there from the start and the picture goes in
+// once it is known, so a message does not move when it arrives. Made-up viewers
+// in previews and simulated messages have no Twitch id to look up.
+const avatarImg = url => { const u = safeUrl(url); return u ? `<img src="${u}" alt="">` : ''; };
+function avatarHtml(ev){
+  const a = CFG.layout.avatar || {};
+  if(!a.show) return '';
+  const real = /^\d+$/.test(String(ev.user_id||''));
+  const url = real ? (ev.avatar || avatarsById[ev.user_id]) : FX.letterAvatar(ev.display||ev.username, ev.color);
+  const size = Math.min(800, Math.max(80, Number(a.scale)||190)) / 100;   // times the text size
+  return `<span class="chat-av ${a.pos==='side'?'side':'name'} ${escHtml(a.shape||'circle')}" style="width:${size}em;height:${size}em">${avatarImg(url)}</span>`;
+}
+// A picture beside the whole message sits in room made for it on the left.
+function placeAvatar(card){
+  const av = card.querySelector('.chat-av');
+  if(!av) return;
+  if(!av.classList.contains('side')){ card.classList.add('av-name'); return; }
+  const cs = getComputedStyle(card), left = parseFloat(cs.paddingLeft)||0, top = parseFloat(cs.paddingTop)||0;
+  const size = av.offsetWidth;
+  const edge = (parseFloat(cs.borderTopWidth)||0) + (parseFloat(cs.borderBottomWidth)||0);
+  av.style.left = left+'px'; av.style.top = top+'px';
+  card.style.setProperty('padding-left', (left+size+8)+'px', 'important');
+  card.style.minHeight = (size + top + (parseFloat(cs.paddingBottom)||0) + edge)+'px';
+  card.style.alignContent = 'center';
+}
+
 function trimList(){
   const max = CFG.layout.maxMessages || 20;
   while(list.children.length > max){
@@ -388,7 +421,7 @@ function renderMessage(ev){
     const t = new Date();
     inner += `<span class="chat-badge" style="opacity:.55;font-size:.8em">${String(t.getHours()).padStart(2,'0')}:${String(t.getMinutes()).padStart(2,'0')}</span>`;
   }
-  inner += badgesHtml(ev, rs);
+  inner += avatarHtml(ev) + badgesHtml(ev, rs);
 
   const uColor = (rs.usernameColor==='auto' && ev.color) ? safeColor(ev.color,'#ffffff') : safeColor(rs.usernameColor,'#ffffff');
   const nameCss = [
@@ -440,6 +473,7 @@ function renderMessage(ev){
     card.style.animation = `${animName(l.animIn, l.animInDir)} ${d}s cubic-bezier(.22,1,.36,1) forwards`;
   }
   list.appendChild(card);
+  placeAvatar(card);
   fitCard(card);
   card.querySelectorAll('img').forEach(img => { if(!img.complete) img.addEventListener('load', () => fitCard(card), { once:true }); });
   trimList();
@@ -455,25 +489,21 @@ function fitCard(card){
   card.style.width = '';
   const kids = Array.from(card.children).filter(k => k.offsetParent === card && getComputedStyle(k).position !== 'absolute');
   if(kids.length < 2) return;
-  const rows = new Map();
-  let wrapped = false;
+  const rows = [];
+  let need = 0;
   kids.forEach(k => {
     if(k.classList.contains('chat-reply')){
       // Full width by design; its own text decides how wide it needs to be.
-      rows.set('reply', k.scrollWidth);
+      need = k.scrollWidth;
       return;
     }
-    const top = Math.round(k.offsetTop);
-    const r = rows.get(top) || { left: Infinity, right: 0 };
-    r.left = Math.min(r.left, k.offsetLeft);
-    r.right = Math.max(r.right, k.offsetLeft + k.offsetWidth);
-    rows.set(top, r);
+    // Things on one row never overlap sideways, so one that does began a new row.
+    const left = k.offsetLeft, right = left + k.offsetWidth, row = rows[rows.length - 1];
+    if(row && left >= row.right - 1) row.right = right;
+    else rows.push({ left, right });
   });
-  const tops = [...rows.keys()].filter(k => k !== 'reply');
-  wrapped = tops.length > 1;
-  if(!wrapped) return;
-  let need = 0;
-  rows.forEach(r => { need = Math.max(need, typeof r === 'number' ? r : r.right - r.left); });
+  if(rows.length < 2) return;
+  rows.forEach(r => { need = Math.max(need, r.right - r.left); });
   const cs = getComputedStyle(card);
   const extra = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
   const w = Math.ceil(need + extra) + 1;
@@ -554,6 +584,14 @@ on('chat-pronoun', ev=>{
     if(u) u.insertAdjacentHTML('afterend', pronounHtml(ev.text));
   });
 });
+// Profile pictures looked up after their messages arrived. ev.avatars: user id -> address.
+on('chat-avatars', ev=>{
+  Object.assign(avatarsById, ev.avatars||{});
+  list.querySelectorAll('.chat-av').forEach(a=>{
+    const uid = a.closest('.chat-msg').dataset.uid;
+    if(!a.firstChild && uid && (ev.avatars||{})[uid]) a.innerHTML = avatarImg(ev.avatars[uid]);
+  });
+});
 function removeMessages(ev){
   let cards = [];
   if(ev.kind === 'all') cards = Array.from(list.querySelectorAll('.chat-msg'));
@@ -569,6 +607,9 @@ if(!DEMO){
 }
 
 setTool('chat');
+// A refreshed page shows the recent messages again, not the follow and sub
+// alerts between them.
+replayOnLoad(['message', 'chat-remove', 'chat-pronoun', 'chat-avatars']);
 startPolling();
 
 // The Chat tab's "Send to preview" button. Only the SPARK window holding this

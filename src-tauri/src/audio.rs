@@ -12,15 +12,23 @@
 //
 // rodio's OutputStream can't move between threads, so one dedicated thread
 // owns it and every command talks to that thread over a channel.
+//
+// rodio does not report a device that goes away: sounds keep being accepted
+// and are never heard. So a silent clip runs on the stream the whole time and
+// stamps the clock as the device reads it. Before each sound, a stamp that has
+// stopped moving means the device is gone, and a different Windows default
+// means the user switched devices. Either one opens the current default device.
 
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::BufReader;
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
-use rodio::source::{Buffered, SineWave};
+use rodio::cpal::traits::{DeviceTrait, HostTrait};
+use rodio::source::{Buffered, SineWave, Zero};
 use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink, Source};
 
 enum Cmd {
@@ -87,6 +95,49 @@ impl ClipCache {
     }
 }
 
+// How long the device may go without reading audio before it counts as gone.
+// A working device reads many times a second.
+const DEVICE_SILENT_MS: u64 = 1500;
+
+// The open output device, plus what is needed to notice it has gone away.
+struct Output {
+    _stream: OutputStream,
+    handle: OutputStreamHandle,
+    // Name of the Windows default device when this was opened.
+    device: String,
+    opened: Instant,
+    // Milliseconds after `opened` that the device last read audio.
+    beat: Arc<AtomicU64>,
+}
+
+impl Output {
+    fn open() -> Result<Self, String> {
+        let device = default_device_name();
+        let (stream, handle) = OutputStream::try_default()
+            .map_err(|e| format!("No audio output device available: {e}"))?;
+        let opened = Instant::now();
+        let beat = Arc::new(AtomicU64::new(0));
+        let b = beat.clone();
+        let _ = handle.play_raw(
+            Zero::<f32>::new(2, 48_000).periodic_access(Duration::from_millis(100), move |_| {
+                b.store(opened.elapsed().as_millis() as u64, Ordering::Relaxed);
+            }),
+        );
+        Ok(Self { _stream: stream, handle, device, opened, beat })
+    }
+
+    fn gone(&self) -> bool {
+        let now = self.opened.elapsed().as_millis() as u64;
+        now.saturating_sub(self.beat.load(Ordering::Relaxed)) > DEVICE_SILENT_MS
+    }
+}
+
+fn default_device_name() -> String {
+    rodio::cpal::default_host().default_output_device()
+        .and_then(|d| d.name().ok())
+        .unwrap_or_default()
+}
+
 static TX: OnceLock<Mutex<Sender<Cmd>>> = OnceLock::new();
 
 fn send(cmd: Cmd) -> Result<(), String> {
@@ -104,7 +155,10 @@ fn send(cmd: Cmd) -> Result<(), String> {
 }
 
 fn audio_thread(rx: Receiver<Cmd>) {
-    let mut out: Option<(OutputStream, OutputStreamHandle)> = None;
+    let mut out: Option<Output> = None;
+    // Devices replaced while something was still playing on them, kept open
+    // until those sounds end.
+    let mut retired: Vec<Output> = Vec::new();
     let mut playing: HashMap<u64, Playing> = HashMap::new();
     let mut next_id: u64 = 1;
     let mut clips = ClipCache::new();
@@ -112,6 +166,11 @@ fn audio_thread(rx: Receiver<Cmd>) {
     for cmd in rx {
         // Forget clips that have finished on their own.
         playing.retain(|_, p| !p.sink.empty());
+        if playing.is_empty() { retired.clear(); }
+
+        if matches!(cmd, Cmd::Play { .. } | Cmd::Beep { .. }) {
+            check_device(&mut out, &mut retired, &mut playing);
+        }
 
         match cmd {
             Cmd::Play { path, volume, looped, force, max, reply } => {
@@ -138,20 +197,33 @@ fn audio_thread(rx: Receiver<Cmd>) {
     }
 }
 
+// Lets go of the open device when it has gone away or is no longer the Windows
+// default, so the next sound opens the current one.
+fn check_device(out: &mut Option<Output>, retired: &mut Vec<Output>, playing: &mut HashMap<u64, Playing>) {
+    let Some(o) = out.as_ref() else { return };
+    if o.gone() {
+        // Sounds on a dead device never finish, and would fill the limit on
+        // how many can play at once.
+        *out = None;
+        playing.clear();
+        return;
+    }
+    let now = default_device_name();
+    if !now.is_empty() && now != o.device {
+        if let Some(old) = out.take() { retired.push(old); }
+    }
+}
+
 // Opens the default output device on first use. If that fails, the next sound
 // tries again — so plugging in a headset after a failed attempt recovers.
-fn handle(out: &mut Option<(OutputStream, OutputStreamHandle)>) -> Result<OutputStreamHandle, String> {
-    if out.is_none() {
-        let s = OutputStream::try_default()
-            .map_err(|e| format!("No audio output device available: {e}"))?;
-        *out = Some(s);
-    }
-    Ok(out.as_ref().unwrap().1.clone())
+fn handle(out: &mut Option<Output>) -> Result<OutputStreamHandle, String> {
+    if out.is_none() { *out = Some(Output::open()?); }
+    Ok(out.as_ref().unwrap().handle.clone())
 }
 
 #[allow(clippy::too_many_arguments)]
 fn play(
-    out: &mut Option<(OutputStream, OutputStreamHandle)>,
+    out: &mut Option<Output>,
     playing: &mut HashMap<u64, Playing>,
     clips: &mut ClipCache,
     next_id: &mut u64,
@@ -193,7 +265,7 @@ fn play(
 }
 
 // Three-note chime, used by Pomodoro when no sound file is set.
-fn beep(out: &mut Option<(OutputStream, OutputStreamHandle)>) -> Result<(), String> {
+fn beep(out: &mut Option<Output>) -> Result<(), String> {
     let h = handle(out)?;
     for (freq, at) in [(880.0_f32, 0.0_f32), (1108.7, 0.18), (1318.5, 0.36)] {
         let sink = Sink::try_new(&h).map_err(|e| {

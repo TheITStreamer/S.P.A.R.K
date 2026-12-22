@@ -29,6 +29,15 @@ export function fmtTime(secs){
   return `${String(m).padStart(2,'0')}:${String(ss).padStart(2,'0')}`;
 }
 
+// When Twitch says the next ad is due, in milliseconds, or 0 when none is.
+// Twitch sends Unix seconds (0 for "nothing scheduled"); a date string is read
+// too. Anything not in the future counts as none.
+export function adTimeMs(v){
+  const n = Number(v);
+  const t = Number.isFinite(n) ? n * 1000 : Date.parse(String(v || ''));
+  return Number.isFinite(t) && t > Date.now() ? t : 0;
+}
+
 // Every tab shows its own unique URL. Which tools sit on the Master Overlay,
 // and where, is set on the Master Overlay tab; the small link below leads there from
 // each tab's URL bar.

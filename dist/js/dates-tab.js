@@ -14,7 +14,7 @@
 //   !release                   the next thing coming up
 //   !release coral             the soonest countdown with every word given
 
-import { store, toolBlocked, isIgnored } from './store.js';
+import { store, toolBlocked, toolEnabled, isIgnored } from './store.js';
 import { $, esc } from './utils.js';
 import { toast, undoToast, uiConfirm } from './ui.js';
 import { commandOwnerOutsideDates } from './commands-tab.js';
@@ -288,6 +288,7 @@ function handleType(d, t, verb, rest){
 
 // Once per viewer per date type per day, on their first message that day.
 function maybeGreet(d){
+  if(!toolEnabled('dates')) return;
   const login = String(d.username || '').toLowerCase();
   if(!login) return;
   const iso = todayIso();

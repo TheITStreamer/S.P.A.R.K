@@ -13,6 +13,7 @@
 // Also owns the LIVE pill in the header, because it uses the same stream info.
 
 import { store } from './store.js';
+import { chatHtml } from './chat-text.js';
 import { $, esc } from './utils.js';
 import { selectTab } from './tab-chrome.js';
 import { toast, uiConfirm } from './ui.js';
@@ -63,8 +64,10 @@ export function initHome(){
   try{ const t = JSON.parse(localStorage.getItem(TRACK_KEY) || 'null'); if(t && t.key) track = t; }catch(e){}
 
   window.addEventListener('spark-chat', onChat);
+  window.addEventListener('spark-chat-shared', onChat);
   window.addEventListener('spark-goal', onGoal);
   window.addEventListener('spark-chat-clear', onChatClear);
+  window.addEventListener('spark-chat-assets', paintChat);
   window.addEventListener('spark-stream', () => { refreshStream(); });
   window.addEventListener('spark-twitch-status', e => {
     if(e.detail && e.detail.connected) refreshAll();
@@ -277,10 +280,17 @@ function onChat(e){
     name: d.display || d.username || '',
     color: safeColor(d.color),
     text: String(d.message),
+    emotes: d.emotes || '',
     action: !!d.action,
   });
   if(chat.length > CHAT_MAX) chat.splice(0, chat.length - CHAT_MAX);
-  paintChat();
+  // Added on its own, so the emotes already showing are not loaded again.
+  const box = $('hmChat');
+  if(!box || !box.querySelector('.hm-msg')){ paintChat(); return; }
+  const stick = atBottom(box);
+  box.insertAdjacentHTML('beforeend', chatRow(chat[chat.length - 1]));
+  while(box.childElementCount > CHAT_MAX) box.firstElementChild.remove();
+  if(stick) toBottom(box);
 }
 
 // Moderation removes the message here too, the same as the Broadcast chat.
@@ -763,17 +773,24 @@ function paintMusic(){
   box.innerHTML = html;
 }
 
+const atBottom = box => box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+// An emote's width is only known once it has loaded, which can add a line.
+function toBottom(box){
+  const go = () => { box.scrollTop = box.scrollHeight; };
+  go();
+  box.querySelectorAll('img').forEach(i => { if(!i.complete) i.addEventListener('load', go, { once:true }); });
+}
+const chatRow = m => `<div class="hm-msg"><span class="who" style="color:${m.color}">${esc(m.name)}</span> `
+  + `<span${m.action ? ' style="font-style:italic"' : ''}>${chatHtml(m.text, m.emotes)}</span></div>`;
+
 function paintChat(){
   const box = $('hmChat');
   if(!box) return;
   if(!chat.length){ box.innerHTML = '<div class="hm-empty">Chat messages show up here as they come in.</div>'; return; }
-  const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
-  box.innerHTML = chat.map(m =>
-    `<div><span class="who" style="color:${m.color}">${esc(m.name)}</span> `
-    + `<span${m.action ? ' style="font-style:italic"' : ''}>${esc(m.text)}</span></div>`
-  ).join('');
   // Stay pinned to the newest message unless the user has scrolled up to read.
-  if(nearBottom) box.scrollTop = box.scrollHeight;
+  const stick = atBottom(box);
+  box.innerHTML = chat.map(chatRow).join('');
+  if(stick) toBottom(box);
 }
 
 function paintEvents(){

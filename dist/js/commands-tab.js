@@ -15,7 +15,7 @@
 // need a write path on the IRC socket, which is read-only today.
 
 import { store, toolBlocked, toolEnabled, liveSet, noteChatter, isIgnored } from './store.js';
-import { $, esc, flash, initDrag, maskBlocked } from './utils.js';
+import { $, esc, flash, initDrag, maskBlocked, adTimeMs } from './utils.js';
 import { playSound as playAudioFile } from './audio.js';
 import { fontOptionsHtml } from './fonts.js';
 import { uiAlert, uiConfirm, uiPrompt, undoToast, toast } from './ui.js';
@@ -704,10 +704,11 @@ function aliasConflict(aliasRaw, selfId, ownName){
 // ── Variables ────────────────────────────────────────────────────────────────
 
 let streamInfo = null;
+const lastCount = { followers:'?', subs:'?' };
 
 async function ensureStreamInfo(){
-  try{ streamInfo = await invoke('twitch_get_stream_info'); }
-  catch(e){ streamInfo = null; }
+  // When Twitch does not answer, the last thing it said still stands.
+  try{ streamInfo = await invoke('twitch_get_stream_info'); }catch(e){}
   return streamInfo;
 }
 
@@ -920,16 +921,15 @@ async function resolveVars(text, ctx){
 
   // ── Things that cost an API call. Each is only fetched if actually used. ──
 
+  // When Twitch does not answer, the last known number is used, or "?".
   if(/\{followers\}/i.test(out)){
-    let n = 0;
-    try{ n = await invoke('twitch_get_follower_count', { broadcasterId: store.twitch.userId }); }catch(e){}
-    out = out.replace(/\{followers\}/gi, String(n));
+    try{ lastCount.followers = await invoke('twitch_get_follower_count', { broadcasterId: store.twitch.userId }); }catch(e){}
+    out = out.replace(/\{followers\}/gi, String(lastCount.followers));
   }
 
   if(/\{subcount\}/i.test(out)){
-    let n = 0;
-    try{ n = await invoke('twitch_get_sub_count'); }catch(e){}
-    out = out.replace(/\{subcount\}/gi, String(n));
+    try{ lastCount.subs = await invoke('twitch_get_sub_count'); }catch(e){}
+    out = out.replace(/\{subcount\}/gi, String(lastCount.subs));
   }
 
   // ── The "who is this about" rule ──
@@ -1461,7 +1461,9 @@ async function fireFirstChat(d){
 window.addEventListener('spark-goal', async e => {
   const d = e.detail || {};
   const name = d.user_name || '';
-  const kind = d.kind || '';
+  // Gift subs count as subs everywhere else; here they have a trigger of their
+  // own.
+  const kind = d.gift ? 'giftsub' : (d.kind || '');
 
   if(name){
     if(kind === 'follow') liveSet('lastFollower', name);
@@ -1470,7 +1472,9 @@ window.addEventListener('spark-goal', async e => {
   }
 
   // "resub" should satisfy a command set to fire on subs.
-  const matchKind = kind === 'resub' ? 'sub' : kind;
+  // Gift subs run "Someone subscribes" commands only while no command is set
+  // for "Someone gifts subs".
+  const matchKind = kind === 'resub' || (kind === 'giftsub' && !anyCommandWants('giftsub')) ? 'sub' : kind;
   const hits = commands.filter(c => c.enabled !== false && Array.isArray(c.events) && c.events.includes(matchKind));
   if(!hits.length) return;
   if(toolBlocked('commands', name)) return;
@@ -1618,10 +1622,7 @@ async function adPoll(){
   if(!anyCommandWants('adwarn')){ adState.nextAt = 0; return; }
   try{
     const s = await invoke('twitch_get_ad_schedule');
-    const t = Date.parse((s && s.next_ad_at) || '');
-    // Twitch hands back an epoch-zero placeholder when no break is scheduled,
-    // so anything not in the future is treated as "nothing due".
-    adState.nextAt   = (isFinite(t) && t > Date.now()) ? t : 0;
+    adState.nextAt   = adTimeMs(s && s.next_ad_at);
     adState.duration = parseInt(s && s.duration) || 0;
   }catch(e){ /* no scope, offline, not an affiliate — the banner covers it */ }
 }
@@ -2635,7 +2636,7 @@ function wireCommandEditor(c){
       // Fires the real thing. Worth knowing it lands on whatever window has
       // focus — which, when you click Test, is SPARK.
       invoke('send_keypress', { combo: a.combo || '' })
-        .then(()=>flash(el, 'Sent'))
+        .then(()=>flash(btn, 'Sent'))
         .catch(e=>{ uiAlert(String(e)); });
     }
     else if(act === 'up' && i > 0){ c.actions.splice(i-1,0,c.actions.splice(i,1)[0]); persist(); renderCommandEditor(c); }

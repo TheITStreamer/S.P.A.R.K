@@ -33,10 +33,10 @@ const SCOPES: &str = concat!(
 );
 
 // Scopes for an optional bot account. Deliberately minimal: the bot only ever
-// SENDS. Reading chat, EventSub and redeems all stay on the broadcaster token.
+// SENDS, as chat messages and announcements. Reading chat, EventSub and redeems all stay on the broadcaster token.
 // channel:bot is omitted because it would require a matching scope on the
 // BROADCASTER's token; making the bot a moderator achieves the same thing.
-const BOT_SCOPES: &str = "user:write:chat user:bot";
+const BOT_SCOPES: &str = "user:write:chat user:bot moderator:manage:announcements";
 
 // Which stored credential set an operation should use.
 #[derive(Clone, Copy, PartialEq)]
@@ -238,6 +238,8 @@ pub fn ensure_token_for(shared: &Shared, acct: Acct) -> Result<(String, String),
             ("grant_type",    "refresh_token"),
             ("refresh_token", refresh.as_str()),
         ]).send().map_err(|e| e.to_string())?;
+    // Twitch having trouble is not the same as the login being refused.
+    if r.status().is_server_error() { return Err(format!("Twitch is not answering right now ({})", r.status().as_u16())); }
     let v: Value = r.json().map_err(|e| e.to_string())?;
     let new_access = v.get("access_token").and_then(|x| x.as_str())
         .ok_or("Token refresh failed — please reconnect")?.to_string();
@@ -260,6 +262,7 @@ pub fn validate(access: &str) -> Result<(String, String), String> {
     let r = c.get("https://id.twitch.tv/oauth2/validate")
         .header("Authorization", format!("OAuth {}", access))
         .send().map_err(|e| e.to_string())?;
+    if r.status().is_server_error() { return Err(format!("Twitch is not answering right now ({})", r.status().as_u16())); }
     if !r.status().is_success() { return Err("Token invalid or expired".into()); }
     let v: Value = r.json().map_err(|e| e.to_string())?;
     Ok((
@@ -525,7 +528,7 @@ pub async fn twitch_update_redemption(app: tauri::AppHandle, reward_id: String, 
 // Follower status barely changes mid-stream; cache it so busy chat doesn't
 // hammer Helix with one API call per !command per user. The TTL and the cache
 // itself live in lib.rs.
-use crate::FOLLOWER_TTL_SECS as FOLLOWER_CACHE_TTL_SECS;
+use crate::follower_fresh;
 
 #[tauri::command]
 pub async fn twitch_check_follower(app: tauri::AppHandle, user_id: String, broadcaster_id: String) -> Result<bool, String> {
@@ -535,7 +538,7 @@ pub async fn twitch_check_follower(app: tauri::AppHandle, user_id: String, broad
         {
             let cache = shared.follower_cache.lock().unwrap();
             if let Some((is_follower, at)) = cache.get(&user_id) {
-                if now.saturating_sub(*at) < FOLLOWER_CACHE_TTL_SECS { return Ok(*is_follower); }
+                if follower_fresh(*is_follower, *at, now) { return Ok(*is_follower); }
             }
         }
         let (access, client_id) = ensure_token(&shared)?;
@@ -545,12 +548,17 @@ pub async fn twitch_check_follower(app: tauri::AppHandle, user_id: String, broad
             .header("Authorization", format!("Bearer {}", access))
             .header("Client-Id", &client_id)
             .send().map_err(|e| e.to_string())?;
-        let v: Value = r.json().map_err(|e| e.to_string())?;
-        let is_follower = v.get("total").and_then(|x| x.as_u64()).unwrap_or(0) > 0;
+        // An error is reported, never stored: a stored "no" would lock a real
+        // follower out of follower-only features.
+        let status = r.status();
+        let v: Value = r.json().unwrap_or(json!({}));
+        if !status.is_success() { return Err(helix_err(status, &v, "Follower check failed")); }
+        let is_follower = v.get("total").and_then(|x| x.as_u64())
+            .ok_or("Twitch sent an answer SPARK could not read")? > 0;
         {
             let mut cache = shared.follower_cache.lock().unwrap();
             // Light pruning so a very long session can't grow unbounded
-            if cache.len() > 5000 { cache.retain(|_, (_, at)| now.saturating_sub(*at) < FOLLOWER_CACHE_TTL_SECS); }
+            if cache.len() > 5000 { cache.retain(|_, (f, at)| follower_fresh(*f, *at, now)); }
             cache.insert(user_id, (is_follower, now));
         }
         // Flushed to its own file by the background thread, not written here —
@@ -651,8 +659,29 @@ fn set_read_timeout(socket: &Ws) {
     }
 }
 
+// True only when Twitch says this channel is neither affiliate nor partner.
+// Any failure to find out counts as "not known", which is false.
+fn is_plain_channel(access: &str, client_id: &str, uid: &str) -> bool {
+    let r = crate::http().get("https://api.twitch.tv/helix/users")
+        .query(&[("id", uid)])
+        .header("Authorization", format!("Bearer {}", access))
+        .header("Client-Id", client_id)
+        .send();
+    let v: Value = match r { Ok(r) if r.status().is_success() => r.json().unwrap_or(json!({})), _ => return false };
+    v["data"][0]["broadcaster_type"].as_str() == Some("")
+}
+
+// Subscriptions for things only affiliates and partners have.
+const AFFILIATE_ONLY: [&str; 8] = [
+    "New subs", "Gift subs", "Resubs", "Bits", "Ad breaks",
+    "Hype train start", "Hype train progress", "Hype train end",
+];
+
 // Every subscription SPARK makes, with the name the user sees if it fails.
 // The first one (redeems) is the critical one and is handled separately.
+//
+// A channel that is not an affiliate has no channel points, subs, bits or ads,
+// so Twitch turning those down there is expected and is not reported.
 fn subscribe_all(access: &str, client_id: &str, sid: &str, uid: &str) -> (Result<(), String>, Vec<String>) {
     let redeems = subscribe(access, client_id, sid, "channel.channel_points_custom_reward_redemption.add", "1", json!({"broadcaster_user_id":uid}));
     // !! HYPE TRAIN IS VERSION 2. !! v1 was withdrawn on 15 Jan 2026 and now
@@ -676,12 +705,19 @@ fn subscribe_all(access: &str, client_id: &str, sid: &str, uid: &str) -> (Result
         ("Hype train progress",  "channel.hype_train.progress",  "2", json!({"broadcaster_user_id":uid})),
         ("Hype train end",       "channel.hype_train.end",       "2", json!({"broadcaster_user_id":uid})),
     ];
-    let mut warnings = vec![];
+    let mut failed: Vec<(&str, String)> = vec![];
     for (label, ty, ver, cond) in rest.iter() {
         if let Err(e) = subscribe(access, client_id, sid, ty, ver, cond.clone()) {
-            warnings.push(format!("{}: {}", label, e));
+            failed.push((label, e));
         }
     }
+    let mut redeems = redeems;
+    let expected = redeems.is_err() || failed.iter().any(|(l, _)| AFFILIATE_ONLY.contains(l));
+    if expected && is_plain_channel(access, client_id, uid) {
+        redeems = Ok(());
+        failed.retain(|(l, _)| !AFFILIATE_ONLY.contains(l));
+    }
+    let warnings = failed.into_iter().map(|(l, e)| format!("{}: {}", l, e)).collect();
     (redeems, warnings)
 }
 
@@ -766,19 +802,22 @@ fn handle_eventsub_message(app: &tauri::AppHandle, v: &Value, seen: &mut VecDequ
             }));
         }
     }
-    // Goal: resub
+    // Goal: resub. Marked, so a goal can choose whether resubs count.
     if sub_type == "channel.subscription.message" {
         let _ = app.emit("twitch-goal", json!({
             "kind": "sub",
+            "resub": true,
             "user_name": ev["user_name"],
             "amount": 1,
         }));
     }
-    // Goal: gift subs (count each individually)
+    // Goal: gift subs (count each individually). Marked as gifts, so the "gifts
+    // subs" trigger can tell them from someone subscribing.
     if sub_type == "channel.subscription.gift" {
         let total = ev["total"].as_u64().unwrap_or(1);
         let _ = app.emit("twitch-goal", json!({
             "kind": "sub",
+            "gift": true,
             "user_name": ev["user_name"],
             "amount": total,
         }));
@@ -1020,8 +1059,11 @@ fn run_chat(app: &tauri::AppHandle, channel: &str, stop: std::sync::Arc<std::syn
     use tungstenite::Message;
     // True when this thread has been superseded by a newer connect (or disconnected).
     let stale = || stop.load(Ordering::SeqCst) || gen.load(Ordering::SeqCst) != my_gen;
+    // Said on the way out, unless a newer connection has taken over: the status
+    // is that one's to report.
+    let bye = || if gen.load(Ordering::SeqCst) == my_gen { set_chat_status(app, false, ""); };
     loop {
-        if stale() { set_chat_status(app, false, ""); return; }
+        if stale() { bye(); return; }
 
         // Fresh token on every (re)connect — IRC PASS with an expired token
         // fails auth forever, so never reuse a captured one.
@@ -1033,7 +1075,7 @@ fn run_chat(app: &tauri::AppHandle, channel: &str, stop: std::sync::Arc<std::syn
             Ok(x) => x,
             Err(e) => {
                 set_chat_status(app, false, &format!("Chat could not sign in: {}", e));
-                for _ in 0..20 { if stale() { set_chat_status(app, false, ""); return; } std::thread::sleep(Duration::from_millis(500)); }
+                for _ in 0..20 { if stale() { bye(); return; } std::thread::sleep(Duration::from_millis(500)); }
                 continue;
             }
         };
@@ -1042,7 +1084,7 @@ fn run_chat(app: &tauri::AppHandle, channel: &str, stop: std::sync::Arc<std::syn
             Ok((s, _)) => s,
             Err(e) => {
                 set_chat_status(app, false, &format!("Could not reach Twitch chat: {}", e));
-                for _ in 0..6 { if stale() { set_chat_status(app, false, ""); return; } std::thread::sleep(Duration::from_millis(500)); }
+                for _ in 0..6 { if stale() { bye(); return; } std::thread::sleep(Duration::from_millis(500)); }
                 continue;
             }
         };
@@ -1057,7 +1099,7 @@ fn run_chat(app: &tauri::AppHandle, channel: &str, stop: std::sync::Arc<std::syn
         let mut last_msg  = Instant::now();
         let mut last_ping = Instant::now();
         loop {
-            if stale() { let _ = socket.close(None); set_chat_status(app, false, ""); return; }
+            if stale() { let _ = socket.close(None); bye(); return; }
             match socket.read() {
                 Ok(Message::Text(txt)) => {
                     last_msg = Instant::now();
@@ -1101,9 +1143,9 @@ fn run_chat(app: &tauri::AppHandle, channel: &str, stop: std::sync::Arc<std::syn
                 Err(_) => break,
             }
         }
-        if stale() { set_chat_status(app, false, ""); return; }
+        if stale() { bye(); return; }
         set_chat_status(app, false, "Chat connection dropped. Reconnecting…");
-        for _ in 0..6 { if stale() { set_chat_status(app, false, ""); return; } std::thread::sleep(Duration::from_millis(500)); }
+        for _ in 0..6 { if stale() { bye(); return; } std::thread::sleep(Duration::from_millis(500)); }
     }
 }
 
@@ -1191,6 +1233,11 @@ fn parse_privmsg(tags: &std::collections::HashMap<&str, &str>, prefix: &str, tra
     // text holds a description of each GIF at those positions.
     let gifs = tags.get("gifs").map(|v| unescape_tag(v)).unwrap_or_default();
 
+    // In a Shared Chat, messages typed in another streamer's channel arrive here
+    // too, carrying the id of the channel they came from.
+    let source_room = tags.get("source-room-id").copied().unwrap_or("");
+    let from_shared = !source_room.is_empty() && source_room != tags.get("room-id").copied().unwrap_or("");
+
     // "/me" messages arrive wrapped as \x01ACTION text\x01.
     let mut message = trailing.trim_end();
     let mut action = false;
@@ -1216,6 +1263,7 @@ fn parse_privmsg(tags: &std::collections::HashMap<&str, &str>, prefix: &str, tra
         "first_msg":   first_msg,
         "gigantified": gigantified,
         "bits":        bits,
+        "from_shared": from_shared,
         "gifs":        gifs,
         "reply_login": reply_login,
         "reply_name":  reply_name,
@@ -1267,14 +1315,47 @@ const SEND_WINDOW_MAX_SAFE: usize = 18;   // after a 429
 const ANNOUNCE_MIN_GAP_MS:  u64 = 3_000;
 const SEND_QUEUE_MAX:       usize = 100;
 const DUPE_WINDOW_MS:       u64 = 30_000;
+// Stand in for an HTTP status when Twitch took a message but did not show it:
+// DROPPED because of what it says, DROPPED_SENDER because of who sent it.
+const DROPPED: u16 = 1;
+const DROPPED_SENDER: u16 = 2;
 const INVISIBLE: &str = "\u{E0000}";
+
+// Twitch refuses chat messages over 500 characters. A little is left spare for
+// the invisible character added to a repeat.
+const MESSAGE_MAX_CHARS: usize = 490;
+// Longest reply, in messages. The rest is cut and ends in "…".
+const MESSAGE_MAX_PARTS: usize = 5;
+
+// Splits a long message at spaces into pieces Twitch accepts.
+fn split_message(message: &str) -> Vec<String> {
+    let mut parts: Vec<String> = vec![];
+    let mut rest: Vec<char> = message.trim().chars().collect();
+    while rest.len() > MESSAGE_MAX_CHARS {
+        if parts.len() + 1 == MESSAGE_MAX_PARTS {
+            let mut last: String = rest[..MESSAGE_MAX_CHARS - 1].iter().collect::<String>().trim_end().to_string();
+            last.push('…');
+            parts.push(last);
+            return parts;
+        }
+        // The last space that fits, or a hard cut through one enormous word.
+        let cut = rest[..=MESSAGE_MAX_CHARS].iter().rposition(|c| c.is_whitespace())
+            .filter(|i| *i > 0).unwrap_or(MESSAGE_MAX_CHARS);
+        parts.push(rest[..cut].iter().collect::<String>().trim_end().to_string());
+        rest = rest[cut..].iter().skip_while(|c| c.is_whitespace()).copied().collect();
+    }
+    if !rest.is_empty() { parts.push(rest.into_iter().collect()); }
+    parts
+}
 
 fn enqueue(shared: &Shared, item: crate::QueuedSend) {
     let mut q = shared.send_queue.lock().unwrap();
-    // A runaway must not balloon memory. Oldest goes first — it's the most
-    // stale and the least worth saying by the time we get to it.
-    while q.len() >= SEND_QUEUE_MAX { q.pop_front(); }
-    q.push_back(item);
+    for part in split_message(&item.message) {
+        // A runaway must not balloon memory. Oldest goes first — it's the most
+        // stale and the least worth saying by the time we get to it.
+        while q.len() >= SEND_QUEUE_MAX { q.pop_front(); }
+        q.push_back(crate::QueuedSend { message: part, ..item.clone() });
+    }
     shared.send_wake.notify_one();
 }
 
@@ -1341,6 +1422,19 @@ fn post_chat(shared: &Shared, acct: Acct, message: &str) -> Result<(), (u16, Str
         let v: Value = r.json().unwrap_or(json!({}));
         let msg = v.get("message").and_then(|x| x.as_str()).unwrap_or("Failed to send").to_string();
         return Err((status, msg));
+    }
+    // Twitch can accept a message and still not show it. It says so here, with
+    // a reason.
+    let v: Value = r.json().unwrap_or(json!({}));
+    let first = &v["data"][0];
+    if first["is_sent"].as_bool() == Some(false) {
+        let why = first["drop_reason"]["message"].as_str().filter(|s| !s.is_empty())
+            .unwrap_or("no reason given");
+        let status = match first["drop_reason"]["code"].as_str().unwrap_or("") {
+            "msg_duplicate" | "automod_held" | "msg_rejected" | "msg_bad_characters" | "channel_settings" => DROPPED,
+            _ => DROPPED_SENDER,
+        };
+        return Err((status, format!("Twitch did not show a message in chat: {}", why)));
     }
     Ok(())
 }
@@ -1458,16 +1552,26 @@ pub fn start_sender(app: tauri::AppHandle) {
                 // Bot rejected (not a moderator, revoked, token dead). Record
                 // why, then say it as the broadcaster so the viewer still gets
                 // an answer rather than silence.
-                let reason = if status == 401 || status == 403 {
+                let reason = if why.to_ascii_lowercase().contains("scope") {
+                    "Your bot account needs one more permission to post announcements. In Settings, disconnect the bot and connect it again.".to_string()
+                } else if status == 401 || status == 403 {
                     format!("Twitch rejected the bot's last message ({}). Make sure the bot account is a moderator in your channel.", status)
                 } else { why };
-                *shared.bot_send_error.lock().unwrap() = reason.clone();
+                // The bot itself is fine when only the message was turned down.
+                if status != DROPPED { *shared.bot_send_error.lock().unwrap() = reason.clone(); }
                 let _ = app.emit("spark-send-error", json!({
                     "kind":   if item.announce { "announce" } else { "chat" },
                     "status": status,
                     "reason": reason,
                     "source": "bot",
                 }));
+                // A message turned down for what it says (AutoMod, a repeat) is
+                // not said again under the streamer's name.
+                if status == DROPPED {
+                    last_send_ms = now_ms();
+                    recent.push_back(last_send_ms);
+                    continue;
+                }
                 result = Err((0u16, String::new()));   // force the fallback
             } else if use_bot {
                 shared.bot_send_error.lock().unwrap().clear();
@@ -1577,8 +1681,12 @@ pub async fn twitch_get_stream_info(app: tauri::AppHandle) -> Result<Value, Stri
             .header("Authorization", format!("Bearer {}", access))
             .header("Client-Id", &client_id)
             .send().map_err(|e| e.to_string())?;
-        if r.status().is_success() {
+        // Only Twitch answering "no streams" means offline. An error is passed on
+        // instead, so nothing treats a hiccup as the stream having ended.
+        {
+            let status = r.status();
             let v: Value = r.json().unwrap_or(json!({}));
+            if !status.is_success() { return Err(helix_err(status, &v, "Could not read your stream info")); }
             if let Some(s) = v.get("data").and_then(|d| d.as_array()).and_then(|a| a.first()) {
                 out["live"]       = json!(true);
                 out["title"]      = s.get("title").cloned().unwrap_or(json!(""));
@@ -1622,8 +1730,10 @@ pub async fn twitch_get_follower_count(app: tauri::AppHandle, broadcaster_id: St
             .header("Authorization", format!("Bearer {}", access))
             .header("Client-Id", &client_id)
             .send().map_err(|e| e.to_string())?;
-        let v: Value = r.json().map_err(|e| e.to_string())?;
-        Ok(v.get("total").and_then(|x| x.as_u64()).unwrap_or(0))
+        let status = r.status();
+        let v: Value = r.json().unwrap_or(json!({}));
+        if !status.is_success() { return Err(helix_err(status, &v, "Could not read your follower count")); }
+        v.get("total").and_then(|x| x.as_u64()).ok_or("Twitch sent no follower count".to_string())
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -1638,15 +1748,15 @@ pub async fn twitch_get_channel_emotes(app: tauri::AppHandle, broadcaster_id: St
             .header("Authorization", format!("Bearer {}", access))
             .header("Client-Id", &client_id)
             .send().map_err(|e| e.to_string())?;
-        if !r.status().is_success() {
-            return Ok(json!({"emotes":[]}));
-        }
-        let v: Value = r.json().map_err(|e| e.to_string())?;
+        let status = r.status();
+        let v: Value = r.json().unwrap_or(json!({}));
+        if !status.is_success() { return Err(helix_err(status, &v, "Could not read your channel's emotes")); }
         let emotes: Vec<Value> = v.get("data").and_then(|d| d.as_array()).cloned().unwrap_or_default()
             .into_iter().map(|e| json!({
                 "id":   e.get("id").cloned().unwrap_or(Value::Null),
                 "name": e.get("name").cloned().unwrap_or(Value::Null),
                 "url":  e.get("images").and_then(|i| i.get("url_1x")).cloned().unwrap_or(Value::Null),
+                "big":  e.get("images").and_then(|i| i.get("url_4x")).cloned().unwrap_or(Value::Null),
             })).collect();
         Ok(json!({"emotes": emotes}))
     }).await.map_err(|e| e.to_string())?
@@ -1971,17 +2081,18 @@ pub async fn twitch_get_sub_count(app: tauri::AppHandle) -> Result<u64, String> 
             .header("Authorization", format!("Bearer {}", access))
             .header("Client-Id", &client_id)
             .send().map_err(|e| e.to_string())?;
-        if !r.status().is_success() { return Ok(0); }
-        let v: Value = r.json().map_err(|e| e.to_string())?;
-        Ok(v.get("total").and_then(|x| x.as_u64()).unwrap_or(0))
+        let status = r.status();
+        let v: Value = r.json().unwrap_or(json!({}));
+        if !status.is_success() { return Err(helix_err(status, &v, "Could not read your sub count")); }
+        v.get("total").and_then(|x| x.as_u64()).ok_or("Twitch sent no sub count".to_string())
     }).await.map_err(|e| e.to_string())?
 }
 
 // ── Ad schedule ───────────────────────────────────────────────────────────────
 // Twitch has no "an ad is coming" event, so the only way to warn ahead of one
-// is to ask when the next break is due and watch the clock. next_ad_at comes
-// back as an RFC3339 timestamp, or an epoch-zero placeholder when nothing is
-// scheduled — the frontend treats anything in the past as "no ad due".
+// is to ask when the next break is due and watch the clock. next_ad_at is
+// passed on as Twitch sends it: Unix seconds, or 0 when nothing is scheduled.
+// The frontend treats anything in the past as "no ad due".
 //
 // Needs channel:read:ads, which older logins do not carry, so a plain error is
 // returned rather than a panic and the Commands tab shows its reconnect banner.
@@ -2037,6 +2148,38 @@ pub async fn twitch_get_user_info(app: tauri::AppHandle, user_id: String) -> Res
             "display_name": user.get("display_name").cloned().unwrap_or(Value::Null),
             "profile_image_url": user.get("profile_image_url").cloned().unwrap_or(Value::Null),
         }))
+    }).await.map_err(|e| e.to_string())?
+}
+
+// Profile picture addresses for a list of user ids: { id: address }. An id
+// Twitch does not know is left out. Get Users takes 100 ids at a time and needs
+// no extra scope.
+#[tauri::command]
+pub async fn twitch_avatars(app: tauri::AppHandle, user_ids: Vec<String>) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let ids: Vec<&String> = user_ids.iter()
+            .filter(|i| !i.is_empty() && i.chars().all(|c| c.is_ascii_digit())).collect();
+        let mut out = serde_json::Map::new();
+        if ids.is_empty() { return Ok(Value::Object(out)); }
+        let shared = app.state::<Shared>();
+        let (access, client_id) = ensure_token(&shared)?;
+        for part in ids.chunks(100) {
+            let query: Vec<(&str, &str)> = part.iter().map(|i| ("id", i.as_str())).collect();
+            let r = crate::http().get("https://api.twitch.tv/helix/users")
+                .query(&query)
+                .header("Authorization", format!("Bearer {}", access))
+                .header("Client-Id", &client_id)
+                .send().map_err(|e| e.to_string())?;
+            let status = r.status();
+            let v: Value = r.json().unwrap_or(json!({}));
+            if !status.is_success() { return Err(helix_err(status, &v, "Could not read profile pictures")); }
+            for u in v.get("data").and_then(|d| d.as_array()).into_iter().flatten() {
+                if let (Some(id), Some(url)) = (u.get("id").and_then(|x| x.as_str()), u.get("profile_image_url").and_then(|x| x.as_str())) {
+                    if !url.is_empty() { out.insert(id.to_string(), json!(url)); }
+                }
+            }
+        }
+        Ok(Value::Object(out))
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -2406,14 +2549,15 @@ pub async fn twitch_pin_message(app: tauri::AppHandle, message_id: String) -> Re
         let (access, client_id) = ensure_token(&shared)?;
         let (uid, _) = identity(&shared, &access)?;
         let c = crate::http();
-        let r = c.post("https://api.twitch.tv/helix/chat/pins")
+        let r = c.put("https://api.twitch.tv/helix/chat/pins")
+            .query(&[
+                ("broadcaster_id", uid.as_str()),
+                ("moderator_id",   uid.as_str()),
+                ("message_id",     message_id.as_str()),
+            ])
             .header("Authorization", format!("Bearer {}", access))
             .header("Client-Id", &client_id)
-            .json(&json!({
-                "broadcaster_id": uid,
-                "sender_id":      uid,
-                "message_id":     message_id,
-            }))
+            .header("Content-Length", "0")
             .send().map_err(|e| e.to_string())?;
         let status = r.status();
         if !status.is_success() {
@@ -3085,4 +3229,40 @@ pub async fn sr_search_fallback(query: String) -> Result<String, String> {
         }
         Err(last_err)
     }).await.map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_keeps_every_word_and_fits() {
+        assert_eq!(split_message("  hello  "), vec!["hello"]);
+        assert!(split_message("   ").is_empty());
+        let words: Vec<String> = (0..200).map(|i| format!("word{}é", i)).collect();
+        let text = words.join(" ");
+        let parts = split_message(&text);
+        assert!(parts.len() > 1 && parts.iter().all(|p| p.chars().count() <= MESSAGE_MAX_CHARS));
+        assert_eq!(parts.join(" "), text);
+        assert_eq!(split_message(&"x".repeat(980)).len(), 2);
+        let long = split_message(&"ab ".repeat(3000));
+        assert_eq!(long.len(), MESSAGE_MAX_PARTS);
+        assert!(long.last().unwrap().ends_with('…'));
+    }
+
+    #[test]
+    fn shared_chat_messages_are_marked() {
+        let line = |src: &str| format!("@room-id=1;user-id=9;source-room-id={} :bob!bob@bob PRIVMSG #me :!hi", src);
+        let get = |l: String| match parse_irc_line(&l) { Irc::Chat(v) => v["from_shared"].clone(), _ => json!(null) };
+        assert_eq!(get(line("2")), json!(true));
+        assert_eq!(get(line("1")), json!(false));
+        assert_eq!(get(line("")), json!(false));
+    }
+
+    #[test]
+    fn a_no_expires_long_before_a_yes() {
+        assert!(follower_fresh(true, 0, 86_400));
+        assert!(follower_fresh(false, 0, 300));
+        assert!(!follower_fresh(false, 0, 86_400));
+    }
 }

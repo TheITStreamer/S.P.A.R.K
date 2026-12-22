@@ -51,15 +51,17 @@ async function getAvatar(userId){
 // A test redeem (from the Simulate menu, not set to count) plays the sound and
 // shows the overlay as a real one would, but saves nothing: no count goes up,
 // the first claim stays open and the viewer can be tested again.
+const isFirstReward = id => firstClaim.anyRedeem || firstClaim.rewardId === id;
+
 async function handleRedeem(rewardId, userId, userDisplay, test){
   // First claim check
-  if(test && firstClaim.rewardId === rewardId){
+  if(test && isFirstReward(rewardId)){
     const avatar = await getAvatar(userId);
     playSfx(firstClaim.sfx);
     invoke('checkins_overlay_event',{ event:{
-      type:'first', cfg: { ...firstClaim, winner: { display: userDisplay, avatar } },
+      type:'first', test:true, cfg: { ...firstClaim, winner: { display: userDisplay, avatar } },
     }});
-  } else if(!firstClaimedThisStream && firstClaim.rewardId === rewardId){
+  } else if(!firstClaimedThisStream && isFirstReward(rewardId)){
     firstClaimedThisStream = true;
     const avatar = await getAvatar(userId);
     firstClaim.winner = { display: userDisplay, avatar };
@@ -120,7 +122,7 @@ function playSfx(path, force){
 window.addEventListener('spark-redeem', e=>{
   const d=e.detail;
   const rewardId=d.reward_id;
-  const targetsCheckin = (firstClaim.rewardId===rewardId) || configs.some(c=>c.anyRedeem||c.rewardId===rewardId);
+  const targetsCheckin = isFirstReward(rewardId) || configs.some(c=>c.anyRedeem||c.rewardId===rewardId);
   // Simulated redeems show and play, but leave saved counts alone unless the
   // Simulate menu is set to count them. A switched-off tool stays quiet for
   // them rather than telling chat.
@@ -220,7 +222,7 @@ function buildFirstSection(){
     <div class="hint">To put First Claim somewhere other than your check-ins, give it its own box on the Master Overlay, or pick "First Claim only" beside the URL below the preview.</div>
     <label class="mt">Reward (from the list below)</label>
     <div class="row"><select id="ciFirstReward" style="flex:1"></select><button class="btn-sm" id="ciRefreshFirst">Refresh</button></div>
-    <label class="checkrow"><input type="checkbox" id="ciFirstAny"> Any redeem = First Claim</label>
+    <label class="checkrow"><input type="checkbox" id="ciFirstAny" ${firstClaim.anyRedeem?'checked':''}> Any redeem = First Claim</label>
     <label class="mt">Display text</label>
     <input type="text" id="ciFirstText" value="${esc(firstClaim.display||'was first!')}">
     <label class="mt">Position</label>
@@ -315,7 +317,7 @@ function wireFirsEvents(){
   $('ciFirstTest').addEventListener('click',()=>{
     playSfx(firstClaim.sfx, true);
     invoke('checkins_overlay_event',{ event:{
-      type:'first', cfg: { ...firstClaim, winner:{ display:'TestViewer', avatar:'' } },
+      type:'first', test:true, cfg: { ...firstClaim, winner:{ display:'TestViewer', avatar:'' } },
     }});
   });
   $('ciFirstAutoHide').addEventListener('change',e=>{

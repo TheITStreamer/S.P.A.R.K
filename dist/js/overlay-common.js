@@ -44,10 +44,20 @@ let since = 0;
 // start fresh instead of waiting for numbers above the old count.
 let boot = null;
 let toolFilter = null; // set before calling startPolling()
+// False until the first reply. What that reply carries has already happened, so
+// one-off moments in it (a spin, a pop-up, a check-in) are not shown again when
+// a page is opened or refreshed; how things stand now comes with it as the
+// snapshot. Types named in replayOnLoad are the exception.
+let primed = false;
+let replay = [];
 
 export function setTool(tool){ toolFilter = tool; }
 
 export function on(type, fn){ handlers[type] = fn; }
+
+// Event types still wanted from before the page opened, such as the chat
+// messages that were on screen. Call before startPolling().
+export function replayOnLoad(types){ replay = types; }
 
 // Every new event, whatever its type. The Master Overlay uses it to pass
 // events on to the tools inside it.
@@ -135,8 +145,18 @@ function handleReply(data){
     boot = data.boot;
   }
   if(data.hidden !== undefined) applyHidden(data.hidden);
-  if(data.snapshot && since === 0 && handlers['_snapshot']){
-    handlers['_snapshot'](data.snapshot);
+  if(!primed){
+    primed = true;
+    if(data.snapshot && handlers['_snapshot']) handlers['_snapshot'](data.snapshot);
+    (data.events||[]).forEach(ev => {
+      // The Master page's list is for the tools inside it. Each of those has
+      // its own starting point and skips what is older.
+      if(anyHandler){ try{ anyHandler(ev); }catch(e){} }
+      if(replay.includes(ev.type) && handlers[ev.type]) handlers[ev.type](ev);
+      if(ev._id > since) since = ev._id;
+    });
+    if(typeof data.latest === 'number') since = Math.max(since, data.latest);
+    return true;
   }
   (data.events||[]).forEach(deliver);
   if((!data.events || data.events.length === 0) && typeof data.latest === 'number'){
@@ -157,7 +177,9 @@ async function poll(){
     if(!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
     if(!handleReply(data)) return;
-    setTimeout(poll, 0);
+    // With nothing sent yet there is no event number to wait from, and SPARK
+    // answers straight away.
+    setTimeout(poll, since === 0 ? 1000 : 0);
   }catch(e){
     console.warn('overlay poll error:', e);
     setTimeout(poll, 800);

@@ -123,7 +123,8 @@ fn handle(app: &tauri::AppHandle, request: tiny_http::Request) {
     //   /fonts.css and /fonts/<file>  the app window links these from a
     //                                 different origin, so they genuinely need it
     //   /diy/sound, /diy/icon,        media the streamer chose; same-origin for
-    //   /commands/image               overlays, and harmless to leave open
+    //   /commands/image, /goals/icon, overlays, and harmless to leave open
+    //   /goals/rain
     //
     // The one write route is /master/seed, and it can only fill in the Master
     // Overlay's box positions while SPARK has none yet (see serve_master_seed).
@@ -163,6 +164,8 @@ fn handle(app: &tauri::AppHandle, request: tiny_http::Request) {
         "/guide"                  => { html(request, GUIDE_HTML);    return; }
         "/commands"               => { html(request, COMMANDS_HTML); return; }
         "/commands/image"         => { serve_command_image(app, request, &url); return; }
+        "/goals/icon"             => { serve_goal_picture(app, request, &url, false); return; }
+        "/goals/rain"             => { serve_goal_picture(app, request, &url, true); return; }
         "/diy"                    => { serve_diy(app, request, &url); return; }
         "/diy/sound"              => { serve_diy_sound(app, request, &url); return; }
         "/diy/icon"               => { serve_diy_icon(app, request, &url); return; }
@@ -340,6 +343,7 @@ fn serve_events(app: &tauri::AppHandle, request: tiny_http::Request, url: &str) 
                     "pomodoro" => shared.overlay_pomodoro.lock().unwrap().clone(),
                     "goals"    => shared.overlay_goals.lock().unwrap().clone(),
                     "checkins" => shared.overlay_checkins.lock().unwrap().clone(),
+                    "nowplaying" => shared.overlay_nowplaying.lock().unwrap().to_string(),
                     "srqueue"  => shared.overlay_srqueue.lock().unwrap().clone(),
                     "chat"     => shared.overlay_chat.lock().unwrap().clone(),
                     "counters" => shared.overlay_counters.lock().unwrap().clone(),
@@ -435,6 +439,8 @@ const DIY_HOST_TEMPLATE: &str = r#"<!DOCTYPE html>
 .first-chat-label{display:inline-block;font-size:.7em;font-weight:800;padding:1px 7px;border-radius:999px;background:#ffd23f;color:#141018;margin-right:6px;vertical-align:middle}
 .msg.first-chat .msg-text{outline:2px solid #ffd23f;outline-offset:1px}
 .badge-twitch{height:1.2em;vertical-align:-0.2em;margin-right:4px}
+.msg-avatar{display:inline-block;width:calc(var(--name-size,18px)*1.5);height:calc(var(--name-size,18px)*1.5);border-radius:50%;overflow:hidden;background:rgba(128,128,128,.35);margin-right:6px;vertical-align:middle}
+.msg-avatar img{display:block;width:100%;height:100%;object-fit:cover}
 .msg-pronoun{display:inline-block;font-size:.7em;font-weight:700;padding:1px 6px;border-radius:5px;background:rgba(255,255,255,.15);color:#fff;margin-right:6px;vertical-align:middle}
 .msg.big-emote .msg-text,.msg.giant-emote .msg-text,.msg.has-gif .msg-text{display:inline-block}
 .emote.emote-big{height:3.5em}
@@ -567,7 +573,7 @@ fn build_diy_page(w: &serde_json::Value, ignore_json: &str, imported_families: &
     // everyone wants their name on stream.
     let show_top = w.get("showTop").and_then(|x| x.as_bool()).unwrap_or(false);
     let chatevent_json = script_safe(w.get("chatEventText").cloned().unwrap_or_else(default_chatevent_text).to_string());
-    // Chat extras (reply bar, badges, pronouns, outside emotes, message effects).
+    // Chat extras (reply bar, profile pictures, badges, pronouns, outside emotes, message effects).
     // Everything is off unless switched on for this widget.
     let extras_json = script_safe(w.get("extras").filter(|v| v.is_object()).cloned().unwrap_or_else(|| serde_json::json!({})).to_string());
 
@@ -711,6 +717,45 @@ fn serve_diy_icon(app: &tauri::AppHandle, request: tiny_http::Request, url: &str
             };
             let mut r = Response::from_file(file);
             r.add_header(Header::from_bytes(&b"Content-Type"[..], ct.as_bytes()).unwrap());
+            r.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
+            let _ = request.respond(r);
+        }
+        Err(_) => { let _ = request.respond(Response::from_string("").with_status_code(404)); }
+    }
+}
+
+// Serve a goal's own pictures: its icon (/goals/icon?id=) or one of the
+// pictures in its emoji rain (/goals/rain?id=&p=). Looked up by goal and picture
+// id, like the D.I.Y icons, so this can never be used to read some other file.
+fn serve_goal_picture(app: &tauri::AppHandle, request: tiny_http::Request, url: &str, rain: bool) {
+    let qs = url.split('?').nth(1).unwrap_or("");
+    let get = |k: &str| qs.split('&').find(|s| s.starts_with(k)).map(|s| s[k.len()..].to_string()).unwrap_or_default();
+    let (id, pic) = (get("id="), get("p="));
+    let text = |v: Option<&serde_json::Value>| v.and_then(|x| x.as_str()).map(|s| s.to_string());
+    let path = {
+        let shared = app.state::<Shared>();
+        let d = shared.data.lock().unwrap();
+        let bar = d.goals.get("bars").and_then(|b| b.as_array())
+            .and_then(|arr| arr.iter().find(|b| b.get("id").and_then(|x| x.as_str()) == Some(id.as_str())));
+        if rain {
+            bar.and_then(|b| b.get("rainPics")).and_then(|p| p.as_array())
+                .and_then(|arr| arr.iter().find(|p| p.get("id").and_then(|x| x.as_str()) == Some(pic.as_str())))
+                .and_then(|p| text(p.get("file")))
+        } else {
+            bar.and_then(|b| b.get("look")).and_then(|l| text(l.get("iconFile")))
+        }
+    };
+    let ext = |p: &str| p.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    let ct = match path.as_deref().map(ext).as_deref() {
+        Some("png") => "image/png", Some("jpg" | "jpeg") => "image/jpeg", Some("gif") => "image/gif",
+        Some("webp") => "image/webp", Some("svg") => "image/svg+xml",
+        _ => { let _ = request.respond(Response::from_string("").with_status_code(404)); return; }
+    };
+    match std::fs::File::open(path.unwrap_or_default()) {
+        Ok(file) => {
+            let mut r = Response::from_file(file);
+            r.add_header(Header::from_bytes(&b"Content-Type"[..], ct.as_bytes()).unwrap());
+            r.add_header(Header::from_bytes(&b"Cache-Control"[..], &b"no-store"[..]).unwrap());
             r.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
             let _ = request.respond(r);
         }

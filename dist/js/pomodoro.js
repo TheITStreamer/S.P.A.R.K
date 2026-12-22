@@ -238,7 +238,7 @@ function attachChat(){
     else if(arg.startsWith('mode ')){
       const q=raw.slice(raw.toLowerCase().indexOf('mode ')+5).trim().toLowerCase();
       const m=allModes().find(m=>m.name.toLowerCase().includes(q));
-      if(m){ cfg.modeId=m.id; if(run.phase==='idle') { renderUI(); } else { renderControls(); } save(); }
+      if(m){ cfg.modeId=m.id; if(run.phase==='idle') { renderPomodoroUI(); } else { renderControls(); } save(); }
     }
   });
 }

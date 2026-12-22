@@ -192,10 +192,11 @@ body.mode-detailed .v-focused{display:none}
   </table>
   <h3 id="simulate">Simulate</h3>
   <ul>
-    <li>Buttons: Follow, Sub, 5 gift subs, 100 bits, Raid (25), Hype Train +1.</li>
+    <li>Buttons: Follow, Sub, Resub, 5 gift subs, 100 bits, Raid (25), Hype Train +1.</li>
     <li>Redeem: pick one of your rewards, add optional text, click <b>Redeem</b>.</li>
     <li>Chat line: pick a role (Viewer, Sub, VIP, Mod, You), type e.g. <code>!discord</code>, click <b>Send</b>.</li>
     <li><b>Count toward goals, check-ins and credits</b>: off by default. Off means tests show and play but don't change your saved numbers.</li>
+    <li>Goals keep adding tests up until you press <b>Clear test</b>, here or on the goal. Your real count comes back.</li>
   </ul>
   <div class="warn">Chat replies from a test are real. They show up in your actual Twitch chat.</div>
 </section>
@@ -309,7 +310,7 @@ body.mode-detailed .v-focused{display:none}
   <h3>Set it up</h3>
   <ol>
     <li>Type an item, click <b>Add</b>. Or paste a whole list in the bulk box.</li>
-    <li>Or <b>Import</b> a .txt (one per line) or .csv (entry, then a weight from 1 to 16). SPARK asks: replace or add.</li>
+    <li>Or <b>Import</b> a .txt (one per line) or .csv (entry, then a weight, a whole number). SPARK asks: replace or add.</li>
     <li>Pick a look under <b>Style</b>. <b>Customise every setting</b> takes your own hex colours.</li>
   </ol>
   <h3>Use it</h3>
@@ -333,7 +334,7 @@ body.mode-detailed .v-focused{display:none}
       <li><b>Saved Lists</b>: save a list, load it later.</li>
       <li>Optional spin sound, winner sound, and a chat message announcing the winner.</li>
       <li><b>Show winner for</b>: how long the winner stays on the overlay.</li>
-      <li><b>Any redeem triggers spin</b>: every reward spins it.</li>
+      <li>Pick the reward that spins it, or tick <b>Any redeem triggers spin</b>.</li>
     </ul>
   </div></details>
   <div class="tip">Wheel late in OBS? See the <b>?</b> next to OBS Overlay, or <a href="#obs">the fix here</a>.</div>
@@ -344,7 +345,7 @@ body.mode-detailed .v-focused{display:none}
 <h3>Setting up</h3>
 <ul>
 <li>Type an item and click <strong>Add</strong>, or paste a whole list into the bulk box.</li>
-<li><strong>Import</strong> reads a .txt file with one entry per line, or a .csv file with an entry and then a weight from 1 to 16 on each line. SPARK asks each time whether to replace your list or add to it.</li>
+<li><strong>Import</strong> reads a .txt file with one entry per line, or a .csv file with an entry and then a weight (a whole number) on each line. A giveaway export works as it is: each viewer's entries become their weight. SPARK asks each time whether to replace your list or add to it.</li>
 <li>Drag the handle to reorder items. The + and − buttons on each item raise or lower its odds.</li>
 <li>Save lists and load them again any time from <strong>Saved Lists</strong>.</li>
 <li>Pick a look under <strong>Style</strong>, or press <strong>Customise every setting</strong> and paste your own hex colours.</li>
@@ -451,7 +452,7 @@ body.mode-detailed .v-focused{display:none}
   <h3>Start it from Twitch</h3>
   <ul>
     <li>Link a channel point reward → redeeming restarts it.</li>
-    <li><code>!timer name</code> restarts it by name.</li>
+    <li><code>!timer name</code> restarts it by name. You and mods, unless you change it.</li>
     <li><b>Only in these categories</b>: the timer only starts while you stream those games.</li>
   </ul>
   <details><summary>Auto Timers (one new timer per redeem)</summary><div>
@@ -481,7 +482,7 @@ body.mode-detailed .v-focused{display:none}
   </div></details>
   <table>
     <tr><th>Chat</th><th>Does</th><th>Who</th></tr>
-    <tr><td><code>!timer name</code></td><td>Restart a timer by name</td><td><span class="who all">Everyone</span></td></tr>
+    <tr><td><code>!timer name</code></td><td>Restart a timer by name</td><td><span class="who">Set by you</span></td></tr>
     <tr><td><code>!stm 1</code></td><td>Start / resume timer 1</td><td><span class="who mod">Mods</span></td></tr>
     <tr><td><code>!ptm 1</code></td><td>Pause timer 1</td><td><span class="who mod">Mods</span></td></tr>
     <tr><td><code>!rtm 1</code></td><td>Reset and restart timer 1</td><td><span class="who mod">Mods</span></td></tr>
@@ -510,7 +511,7 @@ body.mode-detailed .v-focused{display:none}
 <li>Link a channel point reward to a timer so redeeming it restarts that timer.</li>
 <li><strong>Any redeem starts this timer</strong> restarts it on every reward, whichever one was redeemed.</li>
 <li><strong>Only in these categories</strong> lets the timer start only while you are streaming those games.</li>
-<li><code>!timer name</code> in chat restarts a timer by its name.</li>
+<li><code>!timer name</code> in chat restarts a timer by its name. You and mods can use it. To let others, open <strong>Auto Timers</strong> and change <strong>Who can use !timer</strong>.</li>
 </ul>
 <h3>Auto Timers</h3>
 <p>Point a channel point reward at an Auto Timer config and each redeem creates its own separate countdown, labelled with whatever the viewer typed. Useful any time you want several things tracked side by side instead of one shared timer that keeps restarting.</p>
@@ -628,12 +629,15 @@ body.mode-detailed .v-focused{display:none}
   <h3>Set it up</h3>
   <ol>
     <li>Click <b>New Goal</b>. Name it, set a target.</li>
-    <li>Pick a <b>Source</b>: Followers, Subscribers, Bits, or a custom <code>!command</code>.</li>
-    <li>Pick colours, horizontal or vertical, and where the text sits.</li>
+    <li>Pick what it <b>Counts</b>: Followers, Subs, Bits, or a custom <code>!command</code>.</li>
+    <li>Click <b>Edit</b>, pick a <b>style</b>, Save.</li>
   </ol>
   <ul>
     <li><b>Milestones</b>: chain targets. A big jump can clear several at once.</li>
-    <li><b>Celebration</b>: a sound, and <b>Channel emotes</b> to rain your emotes when a goal is hit.</li>
+    <li><b>Count resubs</b>: on sub goals. Untick to count only new and gifted subs.</li>
+    <li><b>Customise every setting</b>: words, text, box, bar, icon, markers and movement.</li>
+    <li><b>Use custom CSS</b>: write your own look. Starts with a sample that explains every part.</li>
+    <li><b>Celebration</b>: a sound, and a rain of any emoji, your channel emotes or your own pictures. <b>Test</b> on the goal plays it on your overlay.</li>
     <li><b>One goal per URL</b>: pick a goal in <b>Show</b> beside the URL under the preview, then Copy. Or give each goal its own box on the Master Overlay.</li>
   </ul>
   <table>
@@ -647,13 +651,42 @@ body.mode-detailed .v-focused{display:none}
 <h3>Making a goal</h3>
 <ul>
 <li>Click <strong>New Goal</strong>, give it a name and set a target.</li>
-<li>Pick a <strong>Source</strong>: Followers, Subscribers, Bits, or a custom <code>!command</code>.</li>
-<li>Pick a colour theme, horizontal or vertical, and where the text sits.</li>
+<li>Pick what it <strong>Counts</strong>: Followers, Subs, Bits, or a custom <code>!command</code>.</li>
+<li><strong>Count resubs</strong> shows on sub goals. Untick it to count only new and gifted subs. Twitch tells SPARK about a resub when the viewer shares it in chat.</li>
+</ul>
+<h3>The Goal designer</h3>
+<p>Click <strong>Edit</strong> on a goal. Settings are on the left and a live preview is on the right. Nothing changes on stream until you press Save.</p>
+<ul>
+<li><strong>Look</strong>: 13 ready-made styles. Pick one, then change anything.</li>
+<li><strong>Customise every setting</strong> opens the rest:
+<strong>Words and numbers</strong> (font, what it says, where each part sits, your own wording like <code>{current} / {target}</code>),
+<strong>Text look</strong> (size, colour, thickness, shadow or outline for each part),
+<strong>Box</strong> (background, border, corners, shadow, glow, or no box),
+<strong>Bar</strong> (one colour, a blend or stripes, shine, glow, blocks, thickness, corners),
+<strong>Icon and markers</strong> (an emoji or picture, and lines where your milestones are) and
+<strong>Movement</strong> (how fast it fills, and what it does when a target is reached).</li>
+<li><strong>Try it at</strong> moves the preview, and <strong>Reach the target</strong> plays the celebration. Your real count does not change.</li>
+<li><strong>Use this look on other goals too</strong>, beside Save, copies the look to the goals you tick.</li>
+</ul>
+<h3>Custom CSS</h3>
+<ul>
+<li>Tick <strong>Use custom CSS</strong> under Look. The box starts with a working sample, with a note on every part.</li>
+<li>The preview changes as you type. <strong>Everything you can style</strong> lists every part, and the names added when something happens, like <code>.hit</code> when a target is reached.</li>
+<li><strong>Start from my design</strong> turns your current design into CSS. <strong>Put the sample back</strong> starts over.</li>
+<li>It only touches this goal. Untick the box to go back to your design; your CSS is kept.</li>
+<li>Font, wording, size, direction and icon still come from the normal settings.</li>
 </ul>
 <h3>Milestones</h3>
 <p>Add several milestones to chain goals. When a target is hit the bar moves on to the next one, and one big event that clears more than one milestone moves through all of them.</p>
 <h3>Celebration</h3>
-<p>In the editor, pick a celebration sound and tick <strong>Channel emotes</strong> to rain your own emotes on the overlay when a goal is hit.</p>
+<p>In the designer, pick a sound and tick <strong>Emoji rain when a target is reached</strong>. Then choose what falls:</p>
+<ul>
+<li>Type or paste any emoji, or click <strong>Pick emoji</strong>. Click one under <strong>In the rain</strong> to take it out.</li>
+<li><strong>Add picture</strong> uses pictures from your PC. <strong>Add from web address</strong> uses one from the web.</li>
+<li><strong>Rain my channel emotes too</strong> shows your emotes with their names. Click to turn each one on or off.</li>
+<li><strong>Size</strong> and <strong>How many</strong> change the rain itself.</li>
+</ul>
+<p><strong>Test the rain</strong> plays it in the preview. After saving, <strong>Test</strong> on the goal plays the whole celebration on your overlay without changing your count. The rain falls inside your Goals browser source, so make that source taller for a longer fall.</p>
 <h3>Custom goals from chat</h3>
 <p>A goal with a custom source is moved from chat by mods and you: the goal's name with no spaces, then the amount. For a goal called "Push ups", <code>!pushups 5</code> adds 5.</p>
 <h3>OBS overlay</h3>
@@ -752,6 +785,7 @@ body.mode-detailed .v-focused{display:none}
       <li>One-emote messages show big. Gigantified emotes show bigger.</li>
       <li>GIFs posted in chat show as GIFs, up to the height you set.</li>
       <li>Badges: SPARK role icons, real Twitch badges, both, or none.</li>
+      <li><b>Profile pictures</b>: tick to show them. Set size, shape and where. Off by default.</li>
       <li>Pronouns come from pronouns.alejo.io.</li>
     </ul>
   </div></details>
@@ -827,6 +861,7 @@ body.mode-detailed .v-focused{display:none}
 <li>A message that is just one emote shows big. Gigantified emotes (paid for with Bits) show bigger still. Both sizes can be changed.</li>
 <li>GIFs people post in chat show as the GIF itself, up to the height you set. Switched off, they show as Twitch's text description.</li>
 <li>Badges: SPARK role icons, real Twitch badges, both, or none.</li>
+<li><strong>Profile pictures</strong> shows each person's Twitch picture, beside their name or left of the whole message. Set the size and shape. It scales with the text size. Off by default.</li>
 <li>Pronouns come from pronouns.alejo.io, where viewers set their own.</li>
 </ul>
 <h3>Role and viewer styles</h3>
@@ -1275,7 +1310,7 @@ body.mode-detailed .v-focused{display:none}
       <li>Scroll direction, gap, max messages, hide after, single-line messages.</li>
       <li><b>Name styling</b>: icon, colour, glow per role. Tick <b>CC</b> to use the custom colour.</li>
       <li><b>Show follows / subs / raids in chat</b> with your own wording.</li>
-      <li><b>Chat extras</b>: replies, first chat tag, Twitch badges, pronouns, 7TV/BTTV/FFZ, big emotes, GIFs, message effects. All off until you turn them on.</li>
+      <li><b>Chat extras</b>: replies, first chat tag, profile pictures, Twitch badges, pronouns, 7TV/BTTV/FFZ, big emotes, GIFs, message effects. All off until you turn them on.</li>
       <li>Your ignore list applies here too.</li>
     </ul>
   </div></details>
@@ -1315,7 +1350,7 @@ body.mode-detailed .v-focused{display:none}
 <li><strong>Show events in chat</strong> puts follows, subs and raids into the chat as highlighted lines, with your own wording.</li>
 <li><strong>Tilt</strong>, <strong>Gradient background</strong>, <strong>Gap</strong>, <strong>Max messages kept</strong> and <strong>Hide after</strong> set the look, spacing, how many messages stay and whether old ones fade.</li>
 <li><strong>Single-line messages</strong> cuts long messages off with ... instead of wrapping, and <strong>Max message width</strong> sets where.</li>
-<li><strong>Chat extras</strong> adds the same extras the Chat overlay has: the "Replying to" bar, first-time chatter tags, Twitch badges, pronouns, 7TV, BTTV and FFZ emotes, big and gigantified emotes, GIFs and the message effects. Each only shows when its switch is on. In Custom CSS, <strong>Add the extras guide to my CSS</strong> lists every class name with example rules.</li>
+<li><strong>Chat extras</strong> adds the same extras the Chat overlay has: the "Replying to" bar, first-time chatter tags, profile pictures, Twitch badges, pronouns, 7TV, BTTV and FFZ emotes, big and gigantified emotes, GIFs and the message effects. Each only shows when its switch is on. In Custom CSS, <strong>Add the extras guide to my CSS</strong> lists every class name with example rules.</li>
 <li>Anyone on your ignore list never shows, so bots stay out.</li>
 </ul>
 <h3>Alert widget options</h3>
@@ -1591,7 +1626,7 @@ body.mode-detailed .v-focused{display:none}
     <tr><td><code>!task add</code> <code>!task done</code></td><td>Add or finish a task</td><td><span class="who all">Everyone</span></td></tr>
     <tr><td><code>!task remove</code> <code>!task clear</code></td><td>Remove someone's tasks, or all</td><td><span class="who mod">Mods</span></td></tr>
     <tr><td><code>!pomo</code></td><td>start, pause, resume, skip, reset, mode</td><td><span class="who mod">Mods</span></td></tr>
-    <tr><td><code>!timer name</code></td><td>Restart a timer by name</td><td><span class="who all">Everyone</span></td></tr>
+    <tr><td><code>!timer name</code></td><td>Restart a timer by name</td><td><span class="who">Set by you</span></td></tr>
     <tr><td><code>!stm</code> <code>!ptm</code> <code>!rtm</code></td><td>Start, pause, reset a timer by number (or <code>all</code>)</td><td><span class="who mod">Mods</span></td></tr>
     <tr><td><code>!dtm</code> <code>!ctm</code></td><td>Remove one timer, or all</td><td><span class="who mod">Mods</span></td></tr>
     <tr><td><code>!mark</code></td><td>Stream marker, with optional note</td><td><span class="who mod">Mods</span></td></tr>

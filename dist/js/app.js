@@ -179,7 +179,7 @@ const HELP_CONTENT = {
       + '<li>Use the Play, Pause and Reset buttons on the timer card.</li>'
       + '<li>Link a <strong>channel point reward</strong> to a timer so redeeming it restarts that timer.</li>'
       + '<li><strong>Any redeem starts this timer</strong> makes it restart on every reward, whichever one was redeemed.</li>'
-      + '<li>Chat command <code>!timer &lt;name&gt;</code> restarts a timer by its name.</li>'
+      + '<li>Chat command <code>!timer &lt;name&gt;</code> restarts a timer by its name. You and mods can use it; change that under Auto Timers, <strong>Who can use !timer</strong>.</li>'
       + '</ul>'
       + '<h3>Auto Timers</h3>'
       + '<p>Point a channel point reward at an <strong>Auto Timer</strong> config and each redeem creates its own separate countdown, labelled with whatever the viewer typed. Useful any time you want several things tracked side by side instead of one shared timer that keeps getting restarted.</p>'
@@ -256,13 +256,22 @@ const HELP_CONTENT = {
       + '<h3>Creating a Goal</h3>'
       + '<ul>'
       + '<li>Click <strong>New Goal</strong>, give it a name and set a target number.</li>'
-      + '<li>Choose a <strong>Source</strong>: Followers, Subscribers, Bits, or a custom <code>!command</code>.</li>'
-      + '<li>Pick a colour theme, orientation (horizontal/vertical), and text placement.</li>'
+      + '<li>Choose what it <strong>Counts</strong>: Followers, Subs, Bits, or a custom <code>!command</code>.</li>'
+      + '<li>Click <strong>Edit</strong> on a goal to open the Goal designer, with a live preview beside the settings.</li>'
+      + '<li><strong>Count resubs</strong> shows on sub goals. Untick it to count only new and gifted subs.</li>'
       + '</ul>'
       + '<h3>Milestones</h3>'
       + '<p>Add multiple milestones to chain goals. When a target is hit the bar advances to the next one, and a single big event that clears more than one milestone advances through all of them.</p>'
       + '<h3>Celebration</h3>'
-      + '<p>In the editor, pick a celebration sound and tick <strong>Channel emotes</strong> to rain your own emotes on the overlay when a goal is hit.</p>'
+      + '<p>In the designer, pick a sound and what rains down: any emoji, your channel emotes (click to choose which) or your own pictures. <strong>Test the rain</strong> plays it in the preview, and <strong>Test</strong> on the goal plays it on your overlay. Under <strong>Movement</strong>, choose what the bar does when a target is reached.</p>'
+      + '<h3>Designing the look</h3>'
+      + '<ul>'
+      + '<li>Pick a <strong>style</strong>, then <strong>Customise every setting</strong> for the words, text, box, bar, icon, milestone markers and movement.</li>'
+      + '<li>Drag <strong>Try it at</strong> and press <strong>Reach the target</strong> to see it move. Your real count does not change.</li>'
+      + '<li><strong>Use this look on other goals too</strong> copies the look when you save.</li>'
+      + '</ul>'
+      + '<h3>Custom CSS</h3>'
+      + '<p>Tick <strong>Use custom CSS</strong> to write your own. The box starts with a sample that explains every part, and <strong>Everything you can style</strong> lists them all. <strong>Start from my design</strong> puts your current design in the box as CSS. Untick it to go back to your design; your CSS is kept.</p>'
       + '<h3>OBS Overlay</h3>'
       + '<p>Copy the <strong>Overlay URL</strong> and add it as a Browser Source in OBS to show goal bars on stream.</p>'
       + '<h3>Goals in different places</h3>'
@@ -351,6 +360,7 @@ const HELP_CONTENT = {
       + '<li>A message that is just one emote shows big. Gigantified emotes (paid for with Bits) show bigger still. Both sizes are adjustable.</li>'
       + '<li><strong>GIFs</strong> people post in Twitch chat show as the GIF itself, up to the height you set. Switched off, they show as Twitch\'s text description.</li>'
       + '<li><strong>Badges</strong>: SPARK role icons, real Twitch badges, both, or none.</li>'
+      + '<li><strong>Profile pictures</strong> shows each person\'s Twitch picture, beside their name or left of the whole message. Off by default.</li>'
       + '<li><strong>Pronouns</strong> come from pronouns.alejo.io, where viewers set their own.</li>'
       + '</ul>'
       + '<h3>Role &amp; Viewer Styles</h3>'
@@ -573,7 +583,7 @@ const HELP_CONTENT = {
       + '<li><strong>Gradient background</strong> fades the sides of each message.</li>'
       + '<li><strong>Gap</strong>, <strong>Max messages kept</strong>, and <strong>Hide after</strong> set the spacing, how many messages stay on screen, and whether old ones fade out on a timer. Chat scrolls off the top and old messages are removed so it never fills memory.</li>'
       + '<li><strong>Single-line messages</strong> cuts long messages off with ... instead of wrapping, and <strong>Max message width</strong> sets where that happens.</li>'
-      + '<li><strong>Chat extras</strong> adds the same extras the Chat overlay has: the "Replying to" bar, first-time chatter tags, real Twitch badges, pronouns, 7TV, BTTV and FFZ emotes, big and gigantified emotes, GIFs, and the message effects (ALL CAPS shaking, ?! jolting, gg sparkles and the rest). Each one only shows up when its switch is on, and each has a starting look. In Custom CSS, <strong>Add the extras guide to my CSS</strong> puts a list of every class name at the bottom of your CSS, with example rules you can switch on by taking off their comment marks.</li>'
+      + '<li><strong>Chat extras</strong> adds the same extras the Chat overlay has: the "Replying to" bar, first-time chatter tags, profile pictures, real Twitch badges, pronouns, 7TV, BTTV and FFZ emotes, big and gigantified emotes, GIFs, and the message effects (ALL CAPS shaking, ?! jolting, gg sparkles and the rest). Each one only shows up when its switch is on, and each has a starting look. In Custom CSS, <strong>Add the extras guide to my CSS</strong> puts a list of every class name at the bottom of your CSS, with example rules you can switch on by taking off their comment marks.</li>'
       + '<li>Anyone in your Settings ignore list never shows, so bots stay out.</li>'
       + '</ul>'
       + '<h3>Alert options</h3>'
@@ -898,6 +908,9 @@ export async function checkForUpdate(force){
 
 // ── Boot ──────────────────────────────────────────────────────────────────────
 async function boot(){
+  // Saves are held while a profile switch or restore replaces the setup; the
+  // reload that finishes it has just happened.
+  await invoke('release_saves').catch(()=>{});
   const data = await invoke('load_all_data');
   store.wheel       = data.wheel       || {};
   store.giveaway    = data.giveaway    || {};
@@ -1019,8 +1032,13 @@ async function boot(){
     }
     window.dispatchEvent(new CustomEvent('spark-redeem', {detail: ev.payload}));
   });
+  // In a Shared Chat, messages from the other streamers' channels arrive too.
+  // They go out under their own name, which only the places that show chat
+  // listen to, so nobody in another channel can run commands, enter a giveaway
+  // or count toward your stream.
   await listen('twitch-chat', ev=>{
-    window.dispatchEvent(new CustomEvent('spark-chat', {detail: ev.payload}));
+    const shared = ev.payload && ev.payload.from_shared;
+    window.dispatchEvent(new CustomEvent(shared ? 'spark-chat-shared' : 'spark-chat', {detail: ev.payload}));
   });
   // A moderator deleted a message, timed out or banned someone, or cleared
   // chat. Overlays get this straight from Rust; the app window's own views
@@ -1058,6 +1076,48 @@ async function boot(){
   // treated as the same stream, so a blip mid-broadcast cannot let everyone
   // check in twice or wipe the first claim.
   const STREAM_RESUME_GRACE_MS = 5 * 60 * 1000;
+  const saveSettings = () => invoke('save_app_settings', { data: store.settings }).catch(()=>{});
+  // The start time of the last stream SPARK knew about, kept across restarts.
+  const sameStart = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) < 2 * 60 * 1000;
+  let lastOnlineAt = 0;
+  let syncing = false;
+  // When the recap left over from the last launch began, if it never ended.
+  const leftOver = (store.recaps && store.recaps.current && !store.recaps.current.endedAt && store.recaps.current.startedAt) || 0;
+
+  // Twitch only announces a stream starting or ending while SPARK is connected.
+  // So on every connect SPARK asks what is running and makes up for anything it
+  // was closed for: a stream that started, or one that ended.
+  async function syncStream(){
+    if(syncing) return;
+    syncing = true;
+    let si;
+    try{ si = await invoke('twitch_get_stream_info'); }catch(e){ return; }finally{ syncing = false; }
+    const seen = store.settings.lastStreamStartedAt || '';
+    if(si.live && si.started_at){
+      if(seen && sameStart(seen, si.started_at)) return;
+      const rec = (store.recaps && store.recaps.current) || null;
+      // Nothing noted yet: a recap already running for this stream says so too.
+      const known = !seen && leftOver >= Date.parse(si.started_at) - 60000;
+      const lastOff = store.settings.lastStreamOfflineAt || 0;
+      // Back within the grace time of the last stream's end or, when its end
+      // was missed, of the last thing recorded in it.
+      const ended = lastOff || (rec && rec.live && !rec.endedAt && rec.lastAt) || 0;
+      const resumed = ended > 0 && Math.abs(Date.parse(si.started_at) - ended) < STREAM_RESUME_GRACE_MS;
+      store.settings.lastStreamStartedAt = si.started_at;
+      store.settings.lastStreamOfflineAt = 0;
+      saveSettings();
+      if(known) return;
+      window.dispatchEvent(new CustomEvent('spark-stream', {detail:{live:true, resumed, startedAt:si.started_at}}));
+      if(!resumed) window.dispatchEvent(new CustomEvent('spark-stream-start', {detail:{startedAt:si.started_at}}));
+    } else if(!si.live && !store.settings.lastStreamOfflineAt && Date.now() - lastOnlineAt > 10 * 60 * 1000){
+      // Twitch can take a few minutes to list a stream that has just started,
+      // hence the wait after an online event.
+      window.dispatchEvent(new CustomEvent('spark-stream-missed-end'));
+    }
+  }
+  window.addEventListener('spark-twitch-status', e => { if(e.detail && e.detail.connected) syncStream(); });
+  if(store.twitch.connected) syncStream();
+
   await listen('twitch-stream', ev=>{
     const d = ev.payload || {};
     const now = Date.now();
@@ -1071,6 +1131,11 @@ async function boot(){
       return;
     }
 
+    lastOnlineAt = now;
+    // syncStream can have noticed this stream first.
+    const already = !!(d.started_at && store.settings.lastStreamStartedAt && sameStart(store.settings.lastStreamStartedAt, d.started_at));
+    if(already && !store.settings.lastStreamOfflineAt) return;
+    if(d.started_at){ store.settings.lastStreamStartedAt = d.started_at; saveSettings(); }
     const lastOff = store.settings.lastStreamOfflineAt || 0;
     const resumed = lastOff > 0 && (now - lastOff) < STREAM_RESUME_GRACE_MS;
     window.dispatchEvent(new CustomEvent('spark-stream', {detail:{live:true, resumed, startedAt:d.started_at}}));

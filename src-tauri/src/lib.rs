@@ -84,6 +84,9 @@ pub struct Shared {
     // most twice a second, so a save never does disk work on the window's
     // thread (Tauri runs non-async commands on the main thread).
     pub data_dirty: AtomicBool,
+    // Set while a profile switch or a restore is replacing the setup; see
+    // hold_saves.
+    pub save_hold: Mutex<Option<(Hold, std::time::Instant)>>,
     // EventSub subscriptions that failed on the last connect ("Bits: ...").
     pub eventsub_warnings: Mutex<Vec<String>>,
     // {connected, error} for the chat reader, shown in the header strip.
@@ -132,6 +135,7 @@ pub struct Shared {
     pub overlay_goals:    Mutex<String>,
     pub overlay_checkins: Mutex<String>,
     pub overlay_srqueue:  Mutex<String>,
+    pub overlay_nowplaying: Mutex<Value>,
     pub overlay_chat:     Mutex<String>,
     // Last chat style config and emote/badge data, kept so the chat
     // snapshot can be rebuilt whenever either one changes.
@@ -212,6 +216,12 @@ pub fn load_from_disk(path: &std::path::Path) -> AppData {
 // never held while acquiring anything else), so it cannot deadlock.
 static SAVE_LOCK: Mutex<()> = Mutex::new(());
 
+// True when the data file was there at startup but could not be opened. Nothing
+// is written to it for the rest of the session, so the setup inside it cannot
+// be overwritten by the backup SPARK is showing instead.
+static SAVE_BLOCKED: AtomicBool = AtomicBool::new(false);
+const SAVE_BLOCKED_MSG: &str = "SPARK could not open your data file when it started. Close SPARK and open it again";
+
 // Writes to "<name>.json.tmp", then renames it over the real file. Antivirus
 // and backup tools can hold a file open for a moment, which makes the rename
 // fail, so it is tried a few times with a short wait before giving up.
@@ -233,6 +243,7 @@ pub fn write_file_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Resul
 }
 
 pub fn save_to_disk(path: &std::path::Path, data: &AppData) {
+    if SAVE_BLOCKED.load(Ordering::SeqCst) { return; }
     let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     // Compact (not pretty) serialization: this file is rewritten constantly
     // (every counter tick, follower-cache save, etc.) and carries every profile
@@ -337,6 +348,15 @@ pub fn all_profile_data(shared: &Shared) -> Value {
 // arrive as EventSub events that update the entry immediately.
 
 pub const FOLLOWER_TTL_SECS: u64 = 3 * 24 * 3600;
+// "Not following" is only trusted for a short while and never written to disk:
+// someone can follow while SPARK is closed or its connection is down, and no
+// event arrives for that.
+pub const NOT_FOLLOWER_TTL_SECS: u64 = 10 * 60;
+
+// Whether a cached answer can still be used.
+pub fn follower_fresh(is_follower: bool, checked_at: u64, now: u64) -> bool {
+    now.saturating_sub(checked_at) < if is_follower { FOLLOWER_TTL_SECS } else { NOT_FOLLOWER_TTL_SECS }
+}
 
 pub fn follower_cache_path(shared: &Shared) -> std::path::PathBuf {
     let p = shared.data_path.lock().unwrap().clone();
@@ -357,7 +377,7 @@ pub fn load_follower_cache(path: &std::path::Path) -> std::collections::HashMap<
                     let at   = arr[1].as_u64().unwrap_or(0);
                     // Drop anything already expired rather than carrying it in
                     // memory until something happens to touch it.
-                    if now.saturating_sub(at) < FOLLOWER_TTL_SECS {
+                    if is_f && follower_fresh(is_f, at, now) {
                         out.insert(k.clone(), (is_f, at));
                     }
                 }
@@ -370,7 +390,7 @@ pub fn load_follower_cache(path: &std::path::Path) -> std::collections::HashMap<
 // Returns false when the file could not be written.
 pub fn save_follower_cache(path: &std::path::Path, map: &std::collections::HashMap<String, (bool, u64)>) -> bool {
     let mut obj = serde_json::Map::new();
-    for (k, (is_f, at)) in map {
+    for (k, (is_f, at)) in map.iter().filter(|(_, (is_f, _))| *is_f) {
         obj.insert(k.clone(), json!([is_f, at]));
     }
     match serde_json::to_vec(&Value::Object(obj)) {
@@ -406,7 +426,7 @@ fn follower_cache_all(shared: State<Shared>) -> Value {
     let map = shared.follower_cache.lock().unwrap();
     let mut obj = serde_json::Map::new();
     for (k, (is_f, at)) in map.iter() {
-        if now.saturating_sub(*at) < FOLLOWER_TTL_SECS { obj.insert(k.clone(), json!(is_f)); }
+        if follower_fresh(*is_f, *at, now) { obj.insert(k.clone(), json!(is_f)); }
     }
     Value::Object(obj)
 }
@@ -546,6 +566,69 @@ fn do_save(shared: &Shared) {
     shared.data_dirty.store(true, Ordering::SeqCst);
 }
 
+// ── Holding saves ─────────────────────────────────────────────────────────────
+// Switching profile and restoring a backup replace the setup while the tabs of
+// the old one are still open, and a tab that saves in that moment would write
+// the old setup over the new one. Their saves are ignored from hold_saves until
+// the window has reloaded (release_saves). A hold ends by itself after
+// HOLD_MAX, so a reload that never comes cannot stop saving for good.
+const HOLD_MAX: std::time::Duration = std::time::Duration::from_secs(10);
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Hold { Profile, Everything }
+
+fn held(shared: &Shared) -> Option<Hold> {
+    shared.save_hold.lock().unwrap().filter(|(_, since)| since.elapsed() < HOLD_MAX).map(|(h, _)| h)
+}
+
+// A tab saving its part of the setup.
+fn put(shared: &Shared, set: impl FnOnce(&mut AppData)) {
+    if held(shared).is_some() { return; }
+    set(&mut shared.data.lock().unwrap());
+    do_save(shared);
+}
+
+// The same for the parts no profile owns, which a profile switch leaves alone.
+fn put_global(shared: &Shared, set: impl FnOnce(&mut AppData)) {
+    if held(shared) == Some(Hold::Everything) { return; }
+    set(&mut shared.data.lock().unwrap());
+    do_save(shared);
+}
+
+#[tauri::command]
+fn hold_saves(shared: State<Shared>, everything: bool) {
+    let h = if everything { Hold::Everything } else { Hold::Profile };
+    *shared.save_hold.lock().unwrap() = Some((h, std::time::Instant::now()));
+}
+
+#[tauri::command]
+fn release_saves(shared: State<Shared>) {
+    *shared.save_hold.lock().unwrap() = None;
+}
+
+// Puts a profile's setup in place in one step, whether or not saves are held.
+// Only the parts named in `data` change.
+#[tauri::command]
+fn replace_setup(shared: State<Shared>, data: Value) -> Result<(), String> {
+    let parts = data.as_object().ok_or("No setup given.")?;
+    let mut d = shared.data.lock().unwrap();
+    for (k, v) in parts {
+        let slot = match k.as_str() {
+            "wheel" => &mut d.wheel,         "giveaway" => &mut d.giveaway,
+            "timers" => &mut d.timers,       "tasks" => &mut d.tasks,
+            "goals" => &mut d.goals,         "checkins" => &mut d.checkins,
+            "songrequest" => &mut d.songrequest, "chat" => &mut d.chat,
+            "counters" => &mut d.counters,   "credits" => &mut d.credits,
+            "diy" => &mut d.diy,             "settings" => &mut d.settings,
+            other => return Err(format!("\"{}\" is not part of a profile.", other)),
+        };
+        *slot = v.clone();
+    }
+    drop(d);
+    do_save(&shared);
+    Ok(())
+}
+
 // Writes the current data if anything changed since the last write.
 //
 // The bytes are produced while holding the data lock, and SAVE_LOCK is taken
@@ -557,6 +640,9 @@ fn do_save(shared: &Shared) {
 // A write that fails marks the data as unsaved again, so the next round tries
 // again with the newest data.
 pub fn flush_data(shared: &Shared) -> Result<(), String> {
+    if SAVE_BLOCKED.load(Ordering::SeqCst) {
+        return if shared.data_dirty.load(Ordering::SeqCst) { Err(SAVE_BLOCKED_MSG.into()) } else { Ok(()) };
+    }
     if !shared.data_dirty.swap(false, Ordering::SeqCst) { return Ok(()); }
     let path = shared.data_path.lock().unwrap().clone();
     let d = shared.data.lock().unwrap();
@@ -728,8 +814,7 @@ fn get_master_layouts(shared: State<Shared>) -> Value {
 
 #[tauri::command]
 fn save_wheel(shared: State<Shared>, data: Value) {
-    shared.data.lock().unwrap().wheel = data;
-    do_save(&shared);
+    put(&shared, |d| d.wheel = data);
 }
 
 #[tauri::command]
@@ -753,8 +838,7 @@ fn wheel_overlay_spin(shared: State<Shared>, final_angle: f64, winner: String, w
 
 #[tauri::command]
 fn save_giveaway(shared: State<Shared>, data: Value) {
-    shared.data.lock().unwrap().giveaway = data;
-    do_save(&shared);
+    put(&shared, |d| d.giveaway = data);
 }
 
 #[tauri::command]
@@ -790,8 +874,7 @@ fn giveaway_overlay_entry(shared: State<Shared>, name: String, entries: f64, giv
 
 #[tauri::command]
 fn save_timers(shared: State<Shared>, data: Value) {
-    shared.data.lock().unwrap().timers = data;
-    do_save(&shared);
+    put(&shared, |d| d.timers = data);
 }
 
 #[tauri::command]
@@ -805,8 +888,7 @@ fn timers_overlay_update(shared: State<Shared>, timers: Value) {
 
 #[tauri::command]
 fn save_tasks(shared: State<Shared>, data: Value) {
-    shared.data.lock().unwrap().tasks = data;
-    do_save(&shared);
+    put(&shared, |d| d.tasks = data);
 }
 
 #[tauri::command]
@@ -829,8 +911,7 @@ fn pomodoro_overlay_update(shared: State<Shared>, state: Value) {
 
 #[tauri::command]
 fn save_goals(shared: State<Shared>, data: Value) {
-    shared.data.lock().unwrap().goals = data;
-    do_save(&shared);
+    put(&shared, |d| d.goals = data);
 }
 
 #[tauri::command]
@@ -844,8 +925,7 @@ fn goals_overlay_update(shared: State<Shared>, goals: Value) {
 
 #[tauri::command]
 fn save_chat(shared: State<Shared>, data: Value) {
-    shared.data.lock().unwrap().chat = data;
-    do_save(&shared);
+    put(&shared, |d| d.chat = data);
 }
 
 // Pushes the current style/settings config. Stored as the snapshot so the
@@ -895,8 +975,7 @@ fn chat_overlay_emotes(shared: State<Shared>, emotes: Value) {
 
 #[tauri::command]
 fn save_counters(shared: State<Shared>, data: Value) {
-    shared.data.lock().unwrap().counters = data;
-    do_save(&shared);
+    put(&shared, |d| d.counters = data);
 }
 
 #[tauri::command]
@@ -910,8 +989,7 @@ fn counters_overlay_update(shared: State<Shared>, counters: Value) {
 
 #[tauri::command]
 fn save_credits(shared: State<Shared>, data: Value) {
-    shared.data.lock().unwrap().credits = data;
-    do_save(&shared);
+    put(&shared, |d| d.credits = data);
 }
 
 // ── Commands / Auto Messages ──────────────────────────────────────────────────
@@ -920,8 +998,7 @@ fn save_credits(shared: State<Shared>, data: Value) {
 
 #[tauri::command]
 fn save_commands(shared: State<Shared>, data: Value) {
-    shared.data.lock().unwrap().commands = data;
-    do_save(&shared);
+    put(&shared, |d| d.commands = data);
 }
 
 // Popup actions. Purely transient — there is no snapshot to restore, so a
@@ -935,36 +1012,31 @@ fn commands_overlay_event(shared: State<Shared>, event: Value) {
 // the pane split. No overlay — nothing here renders to OBS.
 #[tauri::command]
 fn save_broadcast(shared: State<Shared>, data: Value) {
-    shared.data.lock().unwrap().broadcast = data;
-    do_save(&shared);
+    put(&shared, |d| d.broadcast = data);
 }
 
 // Quotes tab: { list, nextNum, cfg }.
 #[tauri::command]
 fn save_quotes(shared: State<Shared>, data: Value) {
-    shared.data.lock().unwrap().quotes = data;
-    do_save(&shared);
+    put_global(&shared, |d| d.quotes = data);
 }
 
 // End-of-stream recaps: { cfg, current, history }.
 #[tauri::command]
 fn save_recaps(shared: State<Shared>, data: Value) {
-    shared.data.lock().unwrap().recaps = data;
-    do_save(&shared);
+    put_global(&shared, |d| d.recaps = data);
 }
 
 // Slide-out notepad: { text, open }.
 #[tauri::command]
 fn save_notes(shared: State<Shared>, data: Value) {
-    shared.data.lock().unwrap().notes = data;
-    do_save(&shared);
+    put_global(&shared, |d| d.notes = data);
 }
 
 // Dates tab: { types, entries, events, cfg, greeted }.
 #[tauri::command]
 fn save_dates(shared: State<Shared>, data: Value) {
-    shared.data.lock().unwrap().dates = data;
-    do_save(&shared);
+    put_global(&shared, |d| d.dates = data);
 }
 
 // Generic app-settings save (global ignore list etc.). Careful: `settings`
@@ -972,8 +1044,7 @@ fn save_dates(shared: State<Shared>, data: Value) {
 // object (store.settings), never a partial one.
 #[tauri::command]
 fn save_app_settings(shared: State<Shared>, data: Value) {
-    shared.data.lock().unwrap().settings = data;
-    do_save(&shared);
+    put(&shared, |d| d.settings = data);
 }
 
 // Pushes the current style/settings config plus the latest resolved roster,
@@ -1025,8 +1096,7 @@ fn overlay_url(shared: State<Shared>) -> Value {
 // widgets straight from AppData when serving /diy?id=X, so no separate cache.
 #[tauri::command]
 fn save_diy(shared: State<Shared>, data: Value) {
-    shared.data.lock().unwrap().diy = data;
-    do_save(&shared);
+    put(&shared, |d| d.diy = data);
 }
 
 // Tells a live D.I.Y overlay (in OBS) to reload itself so design changes show
@@ -1062,12 +1132,45 @@ pub fn run() {
             // Boot backup: parse first, rotate only on success, then reuse the
             // parsed data (no second read). A corrupt file skips the rotation
             // so the last known-good backups survive for manual recovery.
-            let raw = std::fs::read(&data_path).ok();
+            // A file that is there but will not open is usually held by
+            // antivirus or a backup tool for a moment, so it is tried for up to
+            // three seconds.
+            let mut raw: Option<Vec<u8>> = None;
+            let mut locked = false;
+            for attempt in 0..15 {
+                match std::fs::read(&data_path) {
+                    Ok(b) => { raw = Some(b); locked = false; break; }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => { locked = false; break; }
+                    Err(_) => {
+                        locked = true;
+                        if attempt < 14 { std::thread::sleep(std::time::Duration::from_millis(200)); }
+                    }
+                }
+            }
+            if locked { SAVE_BLOCKED.store(true, Ordering::SeqCst); }
             let parsed = raw.as_ref().and_then(|b| serde_json::from_slice::<AppData>(b).ok());
             if parsed.is_some() { rotate_backups(&data_path); }
             let mut startup_notice: Option<String> = None;
+            let newest_backup = || (1..=3u32).find_map(|n| {
+                let b = data_path.with_file_name(format!("spark-data.backup-{}.json", n));
+                std::fs::read(&b).ok()
+                    .and_then(|x| serde_json::from_slice::<AppData>(&x).ok())
+                    .map(|d| (n, d))
+            });
             let mut data = match parsed {
                 Some(d) => d,
+                // Still locked: show the newest backup, with saving switched
+                // off so the real file stays as it is.
+                None if locked => {
+                    let (what, d) = match newest_backup() {
+                        Some((_, d)) => ("SPARK is showing your most recent automatic backup", d),
+                        None => ("SPARK started empty", AppData::default()),
+                    };
+                    startup_notice = Some(format!(
+                        "Another program has your SPARK data file locked, so SPARK could not open it. {} and will not save any changes this time, to keep your real setup safe. Close SPARK, wait a moment and open it again. If this keeps happening, check antivirus, OneDrive or a backup tool.",
+                        what));
+                    d
+                }
                 // The file exists but does not load. Starting empty would let
                 // the first save overwrite it, so load the newest backup that
                 // does parse, keep the damaged file aside, and tell the user.
@@ -1076,15 +1179,7 @@ pub fn run() {
                         .map(|d| d.as_secs()).unwrap_or(0);
                     let kept = data_path.with_file_name(format!("spark-data.damaged-{}.json", stamp));
                     let _ = std::fs::copy(&data_path, &kept);
-                    let mut found: Option<(u32, AppData)> = None;
-                    for n in 1..=3u32 {
-                        let b = data_path.with_file_name(format!("spark-data.backup-{}.json", n));
-                        if let Some(d) = std::fs::read(&b).ok().and_then(|x| serde_json::from_slice::<AppData>(&x).ok()) {
-                            found = Some((n, d));
-                            break;
-                        }
-                    }
-                    match found {
+                    match newest_backup() {
                         Some((n, d)) => {
                             save_to_disk(&data_path, &d);
                             startup_notice = Some(format!(
@@ -1186,6 +1281,7 @@ pub fn run() {
                 overlay_clients: AtomicU64::new(0),
                 overlay_refused: AtomicU64::new(0),
                 data_dirty:      AtomicBool::new(false),
+                save_hold:       Mutex::new(None),
                 eventsub_warnings: Mutex::new(vec![]),
                 chat_status:     Mutex::new(json!({"connected": false, "error": ""})),
                 startup_notice:  Mutex::new(startup_notice),
@@ -1205,6 +1301,7 @@ pub fn run() {
                 overlay_goals:    Mutex::new("[]".into()),
                 overlay_checkins: Mutex::new("{}".into()),
                 overlay_srqueue:  Mutex::new("{}".into()),
+                overlay_nowplaying: Mutex::new(json!({})),
                 overlay_chat:     Mutex::new("{}".into()),
                 chat_parts:       Mutex::new((json!({}), json!({}))),
                 overlay_counters: Mutex::new("[]".into()),
@@ -1263,6 +1360,7 @@ pub fn run() {
             save_broadcast,
             save_quotes, save_recaps, save_notes, save_dates,
             save_app_settings,
+            hold_saves, release_saves, replace_setup,
             follower_cache_all, note_follower,
             save_profile_data, load_profile_data, delete_profile_data,
             import_font, list_fonts, delete_font,
@@ -1288,7 +1386,7 @@ pub fn run() {
             twitch::twitch_get_channel_emotes,
             twitch::twitch_get_global_emotes,
             twitch::twitch_chat_assets, twitch::chat_pronoun,
-            twitch::twitch_get_user_info,
+            twitch::twitch_get_user_info, twitch::twitch_avatars,
             twitch::twitch_send_chat_message,
             twitch::twitch_send_chat_as,
             twitch::twitch_send_announcement,
@@ -1345,16 +1443,32 @@ pub fn run() {
         });
 }
 
+// Milliseconds since 1970, the same clock Date.now() reads in an overlay page.
+fn epoch_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
 // ── Check-in commands ─────────────────────────────────────────────────────────
 
 #[tauri::command]
 fn save_checkins(shared: State<Shared>, data: Value) {
-    shared.data.lock().unwrap().checkins = data;
-    do_save(&shared);
+    put(&shared, |d| d.checkins = data);
 }
 
 #[tauri::command]
 fn checkins_overlay_event(shared: State<Shared>, event: Value) {
+    // The First Claim card stays up until it is cleared, so it is kept for
+    // overlays opened or refreshed later. Tests are not.
+    match event.get("type").and_then(|x| x.as_str()) {
+        Some("first") if event.get("test").and_then(|x| x.as_bool()) != Some(true) => {
+            let mut e = event.clone();
+            e["_at"] = json!(epoch_ms());
+            *shared.overlay_checkins.lock().unwrap() = e.to_string();
+        }
+        Some("first_clear") => { *shared.overlay_checkins.lock().unwrap() = "{}".into(); }
+        _ => {}
+    }
     shared.push_overlay_event("checkins", event);
 }
 
@@ -1363,6 +1477,25 @@ fn checkins_overlay_event(shared: State<Shared>, event: Value) {
 
 #[tauri::command]
 fn nowplaying_overlay_event(shared: State<Shared>, event: Value) {
+    // The current song and how far along it is, kept for overlays opened or
+    // refreshed partway through it.
+    {
+        let mut cur = shared.overlay_nowplaying.lock().unwrap();
+        match event.get("type").and_then(|x| x.as_str()) {
+            Some("nowplaying") => {
+                *cur = event.clone();
+                cur["_at"] = json!(epoch_ms());
+            }
+            Some("nowplaying_progress") if cur.get("type").is_some() => {
+                for k in ["progress", "duration", "isPlaying"] {
+                    if let Some(v) = event.get(k) { cur[k] = v.clone(); }
+                }
+                cur["_at"] = json!(epoch_ms());
+            }
+            Some("nowplaying_stop") => { *cur = json!({}); }
+            _ => {}
+        }
+    }
     shared.push_overlay_event("nowplaying", event);
 }
 
@@ -1370,8 +1503,7 @@ fn nowplaying_overlay_event(shared: State<Shared>, event: Value) {
 
 #[tauri::command]
 fn save_songrequest(shared: State<Shared>, data: Value) {
-    shared.data.lock().unwrap().songrequest = data;
-    do_save(&shared);
+    put(&shared, |d| d.songrequest = data);
 }
 
 #[tauri::command]
@@ -1425,6 +1557,7 @@ fn restore_data(shared: State<Shared>, data: Value) -> Result<(), String> {
     if data.get("_spark_backup").and_then(|v| v.as_bool()) != Some(true) {
         return Err("Not a valid SPARK backup file.".into());
     }
+    if SAVE_BLOCKED.load(Ordering::SeqCst) { return Err(format!("{}, then restore.", SAVE_BLOCKED_MSG)); }
     // Safety net: snapshot the current (known-good, we're running on it) file
     // before the restore overwrites it, so a bad import is one rename away
     // from undone.
@@ -1699,10 +1832,24 @@ fn parse_hotkey(combo: &str) -> Result<(Vec<enigo::Key>, enigo::Key), String> {
 }
 
 #[tauri::command]
-fn send_keypress(combo: String) -> Result<(), String> {
+async fn send_keypress(combo: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || press_combo(&combo))
+        .await.map_err(|e| e.to_string())?
+}
+
+// How long the key is held. OBS and some games check the keyboard on a timer
+// and miss a key that goes down and up in the same instant.
+const KEY_HOLD: std::time::Duration = std::time::Duration::from_millis(60);
+
+// One combination at a time, so two commands firing together cannot mix their
+// modifier keys.
+static KEYS: Mutex<()> = Mutex::new(());
+
+fn press_combo(combo: &str) -> Result<(), String> {
+    let _one = KEYS.lock().unwrap_or_else(|e| e.into_inner());
     use enigo::{Enigo, Settings, Keyboard, Direction};
 
-    let (mods, key) = parse_hotkey(&combo)?;
+    let (mods, key) = parse_hotkey(combo)?;
     let mut enigo = Enigo::new(&Settings::default())
         .map_err(|e| format!("Could not reach the keyboard: {}", e))?;
 
@@ -1712,7 +1859,9 @@ fn send_keypress(combo: String) -> Result<(), String> {
     for m in &mods {
         enigo.key(*m, Direction::Press).map_err(|e| e.to_string())?;
     }
-    let tap = enigo.key(key, Direction::Click).map_err(|e| e.to_string());
+    let tap = enigo.key(key, Direction::Press).map_err(|e| e.to_string());
+    if tap.is_ok() { std::thread::sleep(KEY_HOLD); }
+    let _ = enigo.key(key, Direction::Release);
     for m in mods.iter().rev() {
         let _ = enigo.key(*m, Direction::Release);
     }

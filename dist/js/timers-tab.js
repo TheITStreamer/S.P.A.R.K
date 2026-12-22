@@ -28,7 +28,8 @@ const CONFIG_DEFAULTS = {
   categories:'',     // comma separated; empty means any category
 };
 // Settings that apply across every config rather than per reward.
-const GLOBAL_DEFAULTS = { numberOverlay:true, chatConfirm:true, overallMax:20 };
+// timerCmdWho: who can use !timer <name>, the lowest role allowed.
+const GLOBAL_DEFAULTS = { numberOverlay:true, chatConfirm:true, overallMax:20, timerCmdWho:'mod' };
 
 let autoConfigs = [];
 let autoGlobal = { ...GLOBAL_DEFAULTS };
@@ -68,6 +69,7 @@ function persist(){
       startSound:t.startSound, endSound:t.endSound,
       endMessage:t.endMessage, rewardId:t.rewardId, anyRedeem:t.anyRedeem,
       autoResume:t.autoResume||false, hideWhenIdle:t.hideWhenIdle||false, hidden:t.hidden||false,
+      categories:t.categories||'',
       auto:t.auto||false, autoText:t.autoText||'',
       nameTemplate:t.nameTemplate||'', autoRemove:t.autoRemove||false,
       cfgId:t.cfgId||'', cfgTitle:t.cfgTitle||'', cfgColor:t.cfgColor||'',
@@ -100,6 +102,8 @@ function pushOverlay(){
       endMessage:t.endMessage, at: now,
     }));
   invoke('timers_overlay_update',{ timers: active });
+  // {timer:Name} and the timer list in Commands read this.
+  store.timers = { ...(store.timers||{}), list: timers };
 }
 
 function uid(){ return Math.random().toString(36).slice(2,10); }
@@ -299,15 +303,24 @@ function buildLeft(){
       <div id="atLastRedeem">No redeem seen yet this session.</div>
     </div>
     <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line, var(--line))">
-      <div style="font-size:.78rem;color:var(--muted);font-weight:600;margin-bottom:8px">Applies to all configs</div>
+      <div style="font-size:.78rem;color:var(--muted);font-weight:600;margin-bottom:8px">Applies to every timer</div>
       <label class="mt">Overall limit across every config</label>
       <input type="number" id="atOverallMax" min="0" max="99" style="width:90px">
       <div class="hint">Stops the combined total from burying your overlay, whichever redeem is busy. 0 means no limit.</div>
       <label class="checkrow mt"><input type="checkbox" id="atNumberOverlay"> Show numbers on the overlay</label>
       <label class="checkrow"><input type="checkbox" id="atChatConfirm"> Confirm commands in chat</label>
+      <label class="mt" for="atTimerWho">Who can use <code>!timer &lt;name&gt;</code></label>
+      <select id="atTimerWho">
+        <option value="broadcaster">Only you</option>
+        <option value="mod">You and mods</option>
+        <option value="vip">VIPs and up</option>
+        <option value="sub">Subscribers and up</option>
+        <option value="follower">Followers and up</option>
+        <option value="everyone">Everyone</option>
+      </select>
     </div>
     <div class="hint" style="margin-top:12px">
-      <strong>Chat commands</strong>, broadcaster and mods only:<br>
+      <strong>Number commands</strong>, broadcaster and mods only:<br>
       <code>!stm &lt;n&gt;</code> start &nbsp; <code>!ptm &lt;n&gt;</code> pause &nbsp; <code>!rtm &lt;n&gt;</code> reset and restart<br>
       <code>!dtm &lt;n&gt;</code> delete &nbsp; <code>!ctm</code> clear all<br>
       Use <code>all</code> in place of a number for start, pause and reset.<br>
@@ -329,6 +342,24 @@ function buildLeft(){
 
 let tmStartSoundFile=null, tmEndSoundFile=null;
 
+// Same ladder as a command's permission: each role includes the ones above it.
+async function timerCmdAllowed(d){
+  const who = autoGlobal.timerCmdWho;
+  if(d.is_broadcaster) return true;
+  if(who==='broadcaster') return false;
+  if(d.is_mod) return true;
+  if(who==='mod') return false;
+  if(d.is_vip) return true;
+  if(who==='vip') return false;
+  if(d.is_sub) return true;
+  if(who==='sub') return false;
+  if(who==='follower'){
+    try{ return await invoke('twitch_check_follower', { userId:d.user_id, broadcasterId:store.twitch.userId }); }
+    catch(e){ return false; }
+  }
+  return true;
+}
+
 function wireTimerEvents(){
   $('tmPickStart').addEventListener('click',async()=>{
     const f=await dialog.open({multiple:false,filters:[{name:'Audio',extensions:['mp3','wav','ogg','m4a']}]});
@@ -346,10 +377,11 @@ function wireTimerEvents(){
   wireAutoEvents();
   renderOverlayBar('tmOverlayMode','tmOverlayUrl','tmCopyUrl','timers',store.overlayUrls);
   // chat command: !timer <name>
-  window.addEventListener('spark-chat',e=>{
+  window.addEventListener('spark-chat',async e=>{
     const d=e.detail;
     const msg=(d.message||'').trim();
     if(msg.toLowerCase().startsWith('!timer ')){
+      if(!(await timerCmdAllowed(d))) return;
       if(toolBlocked('timers', d.display||d.username)) return;
       const name=msg.slice(7).trim().toLowerCase();
       const t=timers.find(x=>x.name.toLowerCase()===name);
@@ -407,15 +439,17 @@ function wireAutoEvents(){
   $('atOverallMax').value      = autoGlobal.overallMax;
   $('atNumberOverlay').checked = autoGlobal.numberOverlay;
   $('atChatConfirm').checked   = autoGlobal.chatConfirm;
+  $('atTimerWho').value        = autoGlobal.timerCmdWho;
 
   const saveGlobals=()=>{
     autoGlobal.overallMax    = Math.max(0, parseInt($('atOverallMax').value) || 0);
     autoGlobal.numberOverlay = $('atNumberOverlay').checked;
     autoGlobal.chatConfirm   = $('atChatConfirm').checked;
+    autoGlobal.timerCmdWho   = $('atTimerWho').value || 'mod';
     pushOverlay();  // number prefixes may have just been switched on or off
     persist();
   };
-  ['atOverallMax','atNumberOverlay','atChatConfirm'].forEach(id=>bind(id,'change',saveGlobals));
+  ['atOverallMax','atNumberOverlay','atChatConfirm','atTimerWho'].forEach(id=>bind(id,'change',saveGlobals));
 
   bind('atRefreshRewards','click',loadTimerRewards);
   bind('atNewCfg','click',()=>{

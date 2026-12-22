@@ -432,7 +432,9 @@ async function healthCheck() {
       localDuration  = song.songDuration   || 0;
       localIsPlaying = !song.isPaused;
       lastPollTime   = Date.now();
-      advanceQueue(vid);
+      // Played, so its redeem is marked complete, as when the socket reports it.
+      if (advanceQueue(vid)) fulfillRedemption(lastAdvancedItem && lastAdvancedItem.redemptionId);
+      lastAdvancedItem = null;
       lastVideoId = vid;
       updateNowPlayingUI();
       pushOverlayState();
@@ -453,14 +455,47 @@ async function healthCheck() {
 }
 
 // ── Queue ─────────────────────────────────────────────────────────────────────
+// A song's title and artist as Pear lists them in its own queue, or null when
+// the song is not in it.
+async function titleFromPear(videoId) {
+  try {
+    const info = await pearGet('/queue');
+    const items = (info && info.items) || [];
+    const { ids } = extractQueueState(info || {});
+    const at = ids.indexOf(videoId);
+    if (at === -1) return null;
+    const it = items[at];
+    const r = it.playlistPanelVideoRenderer || it.playlistPanelVideoWrapperRenderer.primaryRenderer.playlistPanelVideoRenderer;
+    const text = x => ((x && x.runs) || []).map(p => p.text || '').join('').trim();
+    const title = text(r.title);
+    return title ? { title, author_name: text(r.shortBylineText) || text(r.longBylineText).split(' • ')[0] } : null;
+  } catch (e) { return null; }
+}
+
+// Details for one song: YouTube's, or Pear's when YouTube will not share them
+// (videos with embedding switched off). null means try again later; after
+// three tries the request is accepted under a plain name.
+async function songDetails(item) {
+  try {
+    const r = await fetch('https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=' + item.videoId + '&format=json');
+    if (r.ok) return await r.json();
+    slog('sr', 'YouTube gave no details for ' + item.videoId + ' (' + r.status + ')');
+  } catch (e) { slog('sr', 'YouTube details failed for ' + item.videoId + ': ' + (e && e.message)); }
+  const p = await titleFromPear(item.videoId);
+  if (p) return p;
+  item._tries = (item._tries || 0) + 1;
+  if (item._tries >= 3) return { title: 'a YouTube video (' + item.videoId + ')', author_name: '' };
+  setTimeout(fetchQueueTitles, 4000);
+  return null;
+}
+
 async function fetchQueueTitles() {
   for (const item of queue) {
     if (item.title === 'Loading...' && item.videoId && !item._fetching) {
       item._fetching = true;
       try {
-        const r = await fetch('https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=' + item.videoId + '&format=json');
-        if (r.ok) {
-          const d = await r.json();
+        const d = await songDetails(item);
+        if (d) {
           item.title     = d.title       || item.videoId;
           item.author    = (d.author_name || '').replace(/\s*-\s*Topic$/i, '');
           item.thumbnail = 'https://img.youtube.com/vi/' + item.videoId + '/mqdefault.jpg';

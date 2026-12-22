@@ -37,9 +37,30 @@ function connectedMsg(){
     : 'Connected';
 }
 
+// Answers that mean "sign in again", as opposed to Twitch or the internet being
+// unreachable for a while.
+const NEEDS_LOGIN = /not connected to twitch|please reconnect|token invalid/i;
+let retryTimer = null, retryCount = 0;
+
+function stopRetry(){
+  clearTimeout(retryTimer); retryTimer = null;
+  const box = $('settTwRetryBox'); if(box) box.style.display = 'none';
+}
+
+// Tries again after 5 seconds, then less and less often, up to once a minute.
+function retryLater(why){
+  const box = $('settTwRetryBox'); if(box) box.style.display = 'block';
+  const secs = Math.min(60, 5 * Math.pow(2, retryCount++));
+  setTwStatus('err', 'Could not reach Twitch. Trying again in ' + secs + ' seconds. (' + why + ')', 'Cannot reach Twitch, trying again');
+  clearTimeout(retryTimer);
+  retryTimer = setTimeout(afterConnected, secs * 1000);
+}
+
 async function afterConnected(){
+  stopRetry();
   try{
     const who=await invoke('twitch_load_saved');
+    retryCount=0;
     store.twitch.connected=true; store.twitch.userId=who.user_id;
     store.twitch.login=who.login; store.twitch.clientId=who.client_id;
     $('settTwAuthBox').style.display='none';
@@ -53,7 +74,11 @@ async function afterConnected(){
     setTwStatus('on', connectedMsg(), 'Connected');
     // notify all tabs
     window.dispatchEvent(new CustomEvent('spark-twitch-status',{detail:{connected:true}}));
-  }catch(e){ setTwStatus('err',String(e)); }
+  }catch(e){
+    const why=String(e);
+    if(NEEDS_LOGIN.test(why)) setTwStatus('err',why);
+    else retryLater(why);
+  }
 }
 
 export async function initSettings(){
@@ -81,6 +106,10 @@ export async function initSettings(){
     <h2>Twitch Connection</h2>
     <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">
       <span class="dot" id="settTwDot"></span><span id="settTwText">Not connected</span>
+    </div>
+    <div id="settTwRetryBox" style="display:none;margin-bottom:12px">
+      <button class="btn-sm btn-twitch" id="settTwRetry">Try again now</button>
+      <div class="hint" style="margin-top:6px">Your login is still saved. You don't need to connect again.</div>
     </div>
     <div id="settTwAuthBox">
       <label for="settTwClientId">Your Twitch App Client ID</label>
@@ -340,6 +369,7 @@ function wireSettingsEvents(){
   $('settManualCopy')?.addEventListener('click', copyManual);
   $('settTwAuthBtn').addEventListener('click',startAuth);
   $('settTwLogout').addEventListener('click',doLogout);
+  $('settTwRetry').addEventListener('click',()=>{ retryCount=0; setTwStatus('wait','Connecting…'); afterConnected(); });
   $('settReconnectChat').addEventListener('click',async()=>{
     try{ await invoke('twitch_connect_chat',{channel:store.twitch.login}); setTwStatus('on','Chat reconnected'); }
     catch(e){ setTwStatus('err',String(e)); }
@@ -440,7 +470,10 @@ function wireSettingsEvents(){
       const txt = await window.__TAURI__.fs.readTextFile(path);
       const data = JSON.parse(txt);
       if(!(await uiConfirm('This will overwrite all current data including check-in counts, wheel lists, goals, and settings. Twitch connection is preserved.\n\nContinue?', { okText:'Restore', danger:true }))) return;
-      await invoke('restore_data',{ data });
+      // Tabs still open on the old setup must not save over the restored one.
+      await invoke('hold_saves', { everything: true });
+      try{ await invoke('restore_data',{ data }); }
+      catch(e){ await invoke('release_saves').catch(()=>{}); throw e; }
       // Reload the window to re-init every tab against the restored data —
       // same path profile switching already uses, no manual restart needed.
       showBackupOk('Backup restored! Reloading…');
@@ -728,6 +761,7 @@ function showBackupMsg(msg){ const e=$('settBackupMsg'); if(e){ e.textContent=ms
 function showBackupOk(msg){ const e=$('settBackupOk'); if(e){ e.textContent=msg; e.style.display='block'; } const w=$('settBackupMsg'); if(w) w.style.display='none'; }
 
 function doLogout(){
+  stopRetry(); retryCount=0;
   invoke('twitch_logout'); // stops sockets AND clears saved tokens
   store.twitch.connected=false;
   store.twitch_tokens={};
@@ -748,6 +782,7 @@ export function beginReauth(){
 async function startAuth(){
   const clientId=$('settTwClientId').value.trim();
   if(!clientId){ uiAlert('Paste your Client ID first.'); return; }
+  stopRetry();
   setTwStatus('wait','Requesting device code…');
   try{
     const dev=await invoke('twitch_start_device_auth',{clientId});

@@ -44,6 +44,7 @@ const EXTRAS_GUIDE =
    Replies          .msg-reply   (name: .msg-reply-name, text: .msg-reply-text)
                     the whole message also gets .is-reply
    First chat       .msg.first-chat   and its tag .first-chat-label
+   Profile picture  .msg-avatar
    Twitch badges    .badge-twitch
    Pronouns         .msg-pronoun
    Big emotes       .emote.emote-big   (a message that is one emote)
@@ -72,6 +73,7 @@ const EXTRAS_GUIDE =
 /* .msg.first-chat .msg-text { outline-color: #5ce1ff; } */
 /* .first-chat-label { background: #5ce1ff; } */
 /* .msg-pronoun { background: #ffc83d; color: #141018; } */
+/* .msg-avatar { width: 40px; height: 40px; border-radius: 8px; } */
 /* .badge-twitch { height: 1.4em; } */
 /* .emote.emote-big { height: 4em; } */
 /* .emote.emote-giant { height: 8em; } */
@@ -787,6 +789,7 @@ function renderEditor(root) {
     + (xs.firstChat
         ? '<input type="text" id="diyFirstLabel" value="' + esc(xs.firstChatLabel == null ? 'First chat!' : xs.firstChatLabel) + '" placeholder="Tag text (blank = no tag)" style="width:100%;font-size:.8rem;margin:0 0 6px">'
         : '')
+    + xCheck('avatars', 'Profile pictures')
     + xCheck('badges', 'Real Twitch badges')
     + xCheck('pronouns', 'Pronouns (from pronouns.alejo.io)')
     + xCheck('thirdParty', '7TV, BTTV and FFZ emotes')
@@ -872,10 +875,8 @@ function renderEditor(root) {
   });
   $('diySoundClear')?.addEventListener('click', async () => { w.sound = ''; await persist(); pushObsRefresh(w.id); render(); });
 
-  // Chat extras. Pronouns and outside emotes are loaded by the Chat tab, so it
-  // is told when a widget starts or stops wanting them.
+  // Chat extras.
   const extrasChanged = (rerender) => {
-    window.dispatchEvent(new CustomEvent('spark-diy-extras'));
     saveAndPreview(w.id);
     if (rerender) render();
   };

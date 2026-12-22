@@ -91,7 +91,7 @@ function syncFull(){
 
 // ── Import from file ───────────────────────────────────────────────────────────
 // .txt: one entry per line. .csv: entry in the first column, optional weight in
-// the second (a whole number from 1 to 16; anything else counts as 1). A first
+// the second (a whole number, 1 or more; anything else counts as 1). A first
 // row whose second column is not a number, such as "name,weight", is taken as
 // a header and skipped. Blank lines and lines starting with # are ignored.
 
@@ -123,7 +123,7 @@ function parseWheelFile(text, isCsv){
     if(i === 0 && wRaw && !/^\d+$/.test(wRaw)) return;   // header row
     if(!name) return;
     const w = parseInt(wRaw, 10);
-    items.push({ name, weight: (w >= 1 && w <= 16) ? w : 1 });
+    items.push({ name, weight: w >= 1 ? Math.min(w, MAX_WEIGHT) : 1 });
   });
   return items;
 }
@@ -639,7 +639,7 @@ function buildLeftColumn(){
     <label for="wBulkInput">Bulk add (one per line)</label>
     <textarea id="wBulkInput" placeholder="Math&#10;History&#10;Science"></textarea>
     <div class="row mt"><button class="btn-sm btn-gold" id="wSetBtn">Set wheel from list</button><button class="btn-sm" id="wAppendBtn">Append</button><button class="btn-sm btn-ghost" id="wImportBtn" title="Load entries from a .txt or .csv file">Import file…</button></div>
-    <div class="hint">Import: a .txt file with one entry per line, or a .csv with the entry in the first column and an optional weight (1 to 16) in the second.</div>
+    <div class="hint">Import: a .txt file with one entry per line, or a .csv with the entry in the first column and an optional weight in the second, such as a giveaway's number of entries.</div>
     <div class="row mt"><input type="text" id="wQuickAdd" placeholder="Add one subject…" style="flex:1"><button class="btn-sm" id="wQuickAddBtn">Add</button></div>
     <div id="wItemList" style="margin-top:10px"></div>
     <div class="row mt"><button class="btn-sm btn-ghost" id="wResetBtn">Reset to full list</button><label class="checkrow" style="margin:0"><input type="checkbox" id="wRemoveWinner" checked> Remove winner</label></div>
@@ -700,17 +700,30 @@ function buildLeftColumn(){
   wireChatCmds();
 }
 
+// What was in the Bulk add box when it was last put on the wheel.
+let bulkUsed='';
+
 function wireWheelEvents(){
   // lists
   $('wSaveBtn').addEventListener('click',()=>{
     let name=$('wNewListName').value.trim()||activeListName;
     if(!name){uiAlert('Enter a list name.');return;}
-    const typed=$('wBulkInput').value.split('\n').map(s=>s.trim()).filter(Boolean);
-    const si=typed.length?typed.map(n=>({name:n,weight:1})):state.items.map(x=>({...x}));
-    const sf=typed.length?typed.map(n=>({name:n,weight:1})):(state.fullItems.length?state.fullItems:state.items).map(x=>({...x}));
+    // Names typed but not yet put on the wheel go on it now, so the list that is
+    // saved is the one on the wheel. Names already used by Set or Append are
+    // left out, or saving would undo chances changed since.
+    const typed=$('wBulkInput').value===bulkUsed?[]:$('wBulkInput').value.split('\n').map(s=>s.trim()).filter(Boolean);
+    if(typed.length){
+      if(state.spinning){toast('Wait for the spin to finish first.','warn');return;}
+      state.items=typed.map(n=>({name:n,weight:1}));
+      state.fullItems=state.items.map(x=>({...x}));
+      bulkUsed=$('wBulkInput').value;
+      pendingRemoval=null;$('wheelWinner').innerHTML='';
+    }
+    const si=state.items.map(x=>({...x}));
+    const sf=(state.fullItems.length?state.fullItems:state.items).map(x=>({...x}));
     lists[name]={items:si,fullItems:sf,themeName:state.themeName,customColors:state.customColors};
     activeListName=name;$('wNewListName').value='';
-    refreshListSelect();persist();flash($('wSaveBtn'),'Saved ✓');
+    refreshListSelect();if(typed.length) render(); else persist();flash($('wSaveBtn'),'Saved ✓');
   });
   $('wLoadBtn').addEventListener('click',()=>{ const n=$('wListSelect').value; if(n&&lists[n]) loadList(n); });
   $('wRenameBtn').addEventListener('click',async()=>{
@@ -729,12 +742,13 @@ function wireWheelEvents(){
     if(lines.length<2){uiAlert('Enter at least 2 subjects.');return;}
     state.items=lines.map(n=>({name:n,weight:1}));
     state.fullItems=state.items.map(x=>({...x}));
+    bulkUsed=$('wBulkInput').value;
     pendingRemoval=null;$('wheelWinner').innerHTML='';render();
   });
   $('wAppendBtn').addEventListener('click',()=>{
     $('wBulkInput').value.split('\n').map(s=>s.trim()).filter(Boolean).forEach(n=>{
       state.items.push({name:n,weight:1});
-    }); syncFull(); render();
+    }); bulkUsed=$('wBulkInput').value; syncFull(); render();
   });
   $('wImportBtn').addEventListener('click', importFromFile);
   $('wQuickAddBtn').addEventListener('click',quickAdd);
@@ -835,9 +849,8 @@ function wireWheelEvents(){
     const d=e.detail;
     if(!$('wUsePoints').checked) return;
     if(!$('wAnyReward').checked){
-      // saved id is the source of truth — the dropdown may not be loaded yet
-      const want=redeemSettings.rewardId||$('wRewardSelect').value;
-      if(want && d.reward_id!==want) return;
+      // Only a reward you picked spins the wheel.
+      if(!redeemSettings.rewardId || d.reward_id!==redeemSettings.rewardId) return;
     }
     if(toolBlocked('wheel', d.user_name)) return;
     queue.push(d.user_name||'someone');
@@ -849,10 +862,11 @@ async function loadRewards(){
   try{
     const r=await invoke('twitch_get_rewards');
     const sel=$('wRewardSelect');
-    sel.innerHTML=(r.rewards||[]).map(rw=>`<option value="${rw.id}">${esc(rw.title)} (${rw.cost})</option>`).join('')||'<option value="">(no rewards)</option>';
-    // Restore the saved selection instead of resetting to the first reward.
-    // If the saved reward no longer exists, leave the browser default but
-    // don't clobber the saved id — it may belong to a reward that comes back.
+    const list=r.rewards||[];
+    sel.innerHTML=`<option value="">${list.length?'(pick a reward)':'(no rewards)'}</option>`
+      +list.map(rw=>`<option value="${rw.id}">${esc(rw.title)} (${rw.cost})</option>`).join('');
+    // Show the saved pick. If that reward no longer exists the saved id is
+    // kept: it may belong to a reward that comes back.
     if(redeemSettings.rewardId && [...sel.options].some(o=>o.value===redeemSettings.rewardId)){
       sel.value=redeemSettings.rewardId;
     }

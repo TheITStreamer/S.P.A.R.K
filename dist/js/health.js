@@ -10,6 +10,7 @@ import { selectTab } from './tab-chrome.js';
 import { esc } from './utils.js';
 import { toast } from './ui.js';
 import { reconnectPear } from './songrequest-tab.js';
+import { goalTestsOn, clearGoalTests } from './goals-tab.js';
 
 const { invoke } = window.__TAURI__.core;
 const $ = id => document.getElementById(id);
@@ -171,10 +172,11 @@ function fire(type, detail){
   window.dispatchEvent(new CustomEvent(type, { detail }));
 }
 
-function simGoal(kind, amount){
+// extra: what sets some subs apart, { resub:true } or { gift:true }.
+function simGoal(kind, amount, extra, label){
   const name = simName();
-  fire('spark-goal', { kind, user_name: name, user_id: 'test-' + name.toLowerCase(), amount });
-  toast('Simulated ' + kind + (amount > 1 ? ' (' + amount + ')' : '') + ' from ' + name + '.', 'ok', 2500);
+  fire('spark-goal', Object.assign({ kind, user_name: name, user_id: 'test-' + name.toLowerCase(), amount }, extra));
+  toast('Simulated ' + (label || kind) + (amount > 1 ? ' (' + amount + ')' : '') + ' from ' + name + '.', 'ok', 2500);
 }
 
 function simRedeem(){
@@ -222,6 +224,8 @@ function simChat(){
   });
 }
 
+function showClear(){ $('simClearRow').style.display = goalTestsOn() ? '' : 'none'; }
+
 async function openSim(anchor){
   const menu = $('simMenu');
   if(menu.classList.contains('open')){ menu.classList.remove('open'); return; }
@@ -235,11 +239,13 @@ async function openSim(anchor){
     + '<div class="sim-grid">'
     + '<button type="button" class="btn-sm" data-sim="follow">Follow</button>'
     + '<button type="button" class="btn-sm" data-sim="sub">Sub</button>'
+    + '<button type="button" class="btn-sm" data-sim="resub">Resub</button>'
     + '<button type="button" class="btn-sm" data-sim="gift">5 gift subs</button>'
     + '<button type="button" class="btn-sm" data-sim="bits">100 bits</button>'
     + '<button type="button" class="btn-sm" data-sim="raid">Raid (25)</button>'
     + '<button type="button" class="btn-sm" data-sim="hype">Hype Train +1</button>'
     + '</div>'
+    + '<div class="sim-row" id="simClearRow"><span class="hint" style="flex:1;margin:0">Your goals are showing test numbers.</span><button type="button" class="btn-sm" id="simClear">Clear test</button></div>'
     + '<div class="sim-row"><select id="simReward">'
     + (simRewards.length
         ? '<option value="">(pick a reward)</option>' + simRewards.map(r => '<option value="' + esc(r.id) + '">' + esc(r.title) + '</option>').join('')
@@ -249,7 +255,7 @@ async function openSim(anchor){
     + '<div class="sim-row"><select id="simRole" style="flex:0 0 110px"><option value="viewer">Viewer</option><option value="sub">Sub</option><option value="vip">VIP</option><option value="mod">Mod</option><option value="broadcaster">You</option></select>'
     + '<input type="text" id="simChatText" placeholder="Chat line, e.g. !discord"><button type="button" class="btn-sm" data-sim="chat">Send</button></div>'
     + '<label class="checkrow" style="margin:8px 0 0;font-size:.76rem"><input type="checkbox" id="simCount"> Count toward goals, check-ins and credits</label>'
-    + '<div class="hint" style="margin:2px 0 0;font-size:.72rem">Left off, tests still show and play on your overlays but do not change your saved numbers.</div>';
+    + '<div class="hint" style="margin:2px 0 0;font-size:.72rem">Left off, tests still show and play on your overlays but do not change your saved numbers. Goals keep adding tests up until you press Clear test.</div>';
 
   const r = anchor.getBoundingClientRect();
   menu.style.top = (r.bottom + 6) + 'px';
@@ -260,13 +266,17 @@ async function openSim(anchor){
     const k = b.dataset.sim;
     if(k === 'follow') simGoal('follow', 1);
     else if(k === 'sub') simGoal('sub', 1);
-    else if(k === 'gift') simGoal('sub', 5);
+    else if(k === 'resub') simGoal('sub', 1, { resub:true }, 'resub');
+    else if(k === 'gift') simGoal('sub', 5, { gift:true }, 'gift subs');
     else if(k === 'bits') simGoal('bits', 100);
     else if(k === 'raid') simGoal('raid', 25);
     else if(k === 'hype') simHypeTrain();
     else if(k === 'redeem') simRedeem();
     else if(k === 'chat') simChat();
+    showClear();
   }));
+  $('simClear').addEventListener('click', () => { clearGoalTests(); showClear(); });
+  showClear();
   $('simChatText').addEventListener('keydown', e => { if(e.key === 'Enter') simChat(); });
 }
 

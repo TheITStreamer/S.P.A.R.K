@@ -10,7 +10,7 @@
  * The page sets window.SPARK_WIDGET_TYPE ('chat' | 'alert'). Styling hooks:
  *   chat  -> #spark-chat .msg .msg-name .msg-text
  *            plus, when switched on under Chat extras: .msg-reply, .first-chat,
- *            .badge-twitch, .msg-pronoun, .emote-big, .emote-giant, .msg-gif and the
+ *            .msg-avatar, .badge-twitch, .msg-pronoun, .emote-big, .emote-giant, .msg-gif and the
  *            message effect classes .fx-caps, .fx-laugh, .fx-hype and so on.
  *   alert -> #spark-alert.alert.show (+ .alert-follow / .alert-sub) .alert-title .alert-name
  */
@@ -128,8 +128,14 @@
           setTimeout(function () { if (row.parentNode) row.parentNode.removeChild(row); }, OUTMS + 40);
         } else if (row.parentNode) { row.parentNode.removeChild(row); }
       }
+      // The size of the name's text, for things that scale with it.
+      function measureText(row) {
+        var n = row.querySelector('.msg-name');
+        if (n) row.style.setProperty('--name-size', getComputedStyle(n).fontSize);
+      }
       function insert(row) {
         if (newTop) box.insertBefore(row, box.firstChild); else box.appendChild(row);
+        measureText(row);
         // Measure the row for the grow/collapse keyframes (host template):
         // the margin animation makes neighbours slide smoothly into place
         // instead of jumping when a message appears or leaves.
@@ -214,6 +220,7 @@
           }
           var label = X.firstChatLabel == null ? 'First chat!' : String(X.firstChatLabel);
           if (first && label) html += '<span class="first-chat-label">' + esc(label) + '</span>';
+          if (X.avatars) html += '<span class="msg-avatar">' + avatarImg(d) + '</span>';
           if (X.badges) html += twitchBadges(d);
           html += iconHtml(d);
           var ns = nameStyle(d);
@@ -232,6 +239,14 @@
             if (row.dataset.login !== login || row.querySelector('.msg-pronoun')) return;
             var n = row.querySelector('.msg-name');
             if (n) n.insertAdjacentHTML('afterend', '<span class="msg-pronoun">' + esc(text) + '</span>');
+          });
+        },
+        restyled: function () { if (box) [].slice.call(box.querySelectorAll('.msg')).forEach(measureText); },
+        avatars: function () {
+          if (!box) return;
+          [].slice.call(box.querySelectorAll('.msg-avatar')).forEach(function (a) {
+            var uid = a.closest('.msg').dataset.uid;
+            if (!a.firstChild && uid && AVATARS[uid]) a.innerHTML = avatarImg({ user_id: uid });
           });
         },
         remove: function (d) {
@@ -404,6 +419,15 @@
   // badges = set -> version -> image, helix = Twitch emotes by name.
   var ASSETS = { third: {}, badges: {}, helix: {} };
   var PRONOUNS = {};
+  var AVATARS = {};                                  // Twitch user id -> picture address
+  // Empty until the picture is known. Made-up viewers get a letter instead.
+  function avatarImg(d) {
+    if (!FXL) return '';
+    var url = /^\d+$/.test(String(d.user_id || '')) ? (d.avatar || AVATARS[d.user_id])
+                                                    : FXL.letterAvatar(d.display || d.username, d.color);
+    url = FXL.safeUrl(url);
+    return url ? '<img src="' + url + '" alt="">' : '';
+  }
   function setAssets(a) {
     if (!a) return;
     var helix = {};
@@ -422,6 +446,7 @@
       var st = document.getElementById('spark-live-style');
       if (!st) { st = document.createElement('style'); st.id = 'spark-live-style'; document.head.appendChild(st); }
       st.textContent = d.sparkCss;
+      if (api && api.restyled) api.restyled();
     }
     if (typeof d.sparkOutMs === 'number') OUTMS = d.sparkOutMs;
     if (d.sparkAlertText) ALERTTEXT = d.sparkAlertText;
@@ -456,6 +481,11 @@
     }
     if (ev.type === 'chat-remove' && api.remove) { api.remove(ev); return; }
     if (ev.type === 'assets') { setAssets(ev.assets); return; }
+    if (ev.type === 'chat-avatars') {
+      for (var id in (ev.avatars || {})) AVATARS[id] = ev.avatars[id];
+      if (api.avatars) api.avatars();
+      return;
+    }
     if (ev.type === 'chat-pronoun') {
       var lg = String(ev.login || '').toLowerCase();
       if (lg) { PRONOUNS[lg] = ev.text || ''; if (api.pronoun) api.pronoun(lg, ev.text); }

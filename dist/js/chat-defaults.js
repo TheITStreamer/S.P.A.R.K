@@ -47,6 +47,8 @@ export const FX_LIST = [
 export const BADGE_MODES = [
   {v:'spark',l:'SPARK role icons'},{v:'twitch',l:'Real Twitch badges'},{v:'both',l:'Both'},{v:'none',l:'None'},
 ];
+export const AVATAR_SHAPES = [{v:'circle',l:'Circle'},{v:'rounded',l:'Rounded'},{v:'square',l:'Square'}];
+export const AVATAR_SPOTS = [{v:'name',l:'Beside the name'},{v:'side',l:'Left of the whole message'}];
 export const DIRS = ['bottom','top','left','right'];
 export const BACKGROUNDS = ['transparent','solid','gradient','panel','image'];
 export const BACKGROUND_LABELS = { transparent:'Transparent', solid:'Solid Colour', gradient:'Gradient', panel:'Blurred Panel', image:'Image' };
@@ -64,7 +66,8 @@ export function defaultCfg(){
       emotes:{ seventv:true, bttv:true, ffz:true, big:true, bigSize:56, giantSize:112, gifs:true, gifSize:140 },
       reply:{ show:true, maxChars:40, color:'#ffffff', bg:'#000000', bgOpacity:.35 },
       firstChat:{ highlight:true, label:'First chat!', color:'#ffd23f' },
-      pronouns:{ show:false, color:'#ffffff', bg:'#ffffff', bgOpacity:.15, upper:false } },
+      pronouns:{ show:false, color:'#ffffff', bg:'#ffffff', bgOpacity:.15, upper:false },
+      avatar:{ show:false, scale:190, shape:'circle', pos:'name' } },
     // Kept when a preset is picked: these decide which messages show, not how they look.
     filters:{ hideCommands:false, hideBot:false, hideNames:'', trustHours:0, trustSubs:true, trustFollowers:false },
     viewers:{},
